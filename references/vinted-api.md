@@ -27,7 +27,7 @@ Upload local and extracted images with `POST /v1/files` JSON `{"image_b64":"..."
 
 ## Poll and download
 
-Poll `GET /v1/videos/{job_id}` every four seconds. Intermediate states are `queued` and `running`; terminal states are `succeeded` and `failed`. Allow 30 minutes per job.
+Poll `GET /v1/videos/{job_id}` every four seconds. Intermediate states are `queued` and `running`; terminal states are `succeeded` and `failed`. By default, keep polling an accepted job until the provider returns a terminal state. A caller may set a finite polling window for operational reasons, but expiration of that window is non-terminal: keep the task `running`, preserve its `job_id`, and resume with GET requests only. Never convert a polling-window expiration into `blocked` or submit another paid job.
 
 For a successful task, obtain `GET /v1/videos/{job_id}/signed_url`. Its `url` may be site-relative; resolve it against the API base. Download to `.part`, use HTTP Range when resuming, validate the complete byte count when known and an MP4 `ftyp` header, then atomically rename to the final `.mp4`.
 

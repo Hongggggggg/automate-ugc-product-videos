@@ -13,8 +13,48 @@ import { initializeTasks, listTasks, openState } from "./lib/state.mjs";
 
 const execFileAsync = promisify(execFile);
 
+function splitDialogue(dialogue) {
+  const words = String(dialogue).trim().split(/\s+/);
+  const sizes = [18, 20, 25, 24];
+  const parts = [];
+  let cursor = 0;
+  for (const size of sizes) {
+    parts.push(words.slice(cursor, cursor + size).join(" "));
+    cursor += size;
+  }
+  parts.push(words.slice(cursor).join(" "));
+  return parts;
+}
+
 function promptFor(dialogue) {
-  return `钩子（0-3秒）\n真人出镜：创作者露脸并在真实家居环境中直接对镜口播。\n痛点（3-8秒）\n创作者实操：创作者的上半身和双手保持在画面中可见，亲自展示表格提供的痛点。\n解决方案（8-19秒）\n创作者实操：创作者的脸保持在画面中可见，同时用双手演示表格明确提供的功能。\n证明（19-25秒）\n创作者实操：创作者的上半身和双手保持在画面中可见，展示可信的实际使用状态。\n行动号召（25-30秒）\n真人出镜：创作者露脸并直接对镜口播，用低压力语气发出邀请。\n${REQUIRED_USER_TEMPLATE_ZH}\n${REQUIRED_PRODUCTION_LOCK_ZH}\n英文口播台词：\n${dialogue}`;
+  const [hook, pain, solution, proof, cta] = splitDialogue(dialogue);
+  return [
+    REQUIRED_USER_TEMPLATE_ZH,
+    "人物设定：24—29岁美国年轻女性居家使用者，微乱低马尾，保留真实皮肤纹理和轻微毛孔，身穿普通灰色卫衣与黑色长裤。语速偏快、声音轻松而略兴奋，像临时叫朋友来看实际使用；换气、挑眉、眨眼和手势自然。",
+    "产品与场景：表格中的产品保持参考图所示颜色、材质、结构与外形。场景为事实相关的真实美式家中空间，桌面保留日常杂物与使用痕迹，普通窗光随走动变化，收录房间环境音、脚步和产品实际动作声，不使用白底或影棚陈设。",
+    "脚本结构与执行（Hook - Pain - Solution - Proof - CTA）：",
+    "0—5秒（Hook）",
+    "真人出镜：",
+    "镜头与动作：朋友手持镜头靠近，同一创作者从第一帧露脸，抬起产品直接对镜口播，视线在镜头与产品间自然移动。",
+    "英文台词：“" + hook + "”",
+    "5—11秒（Pain）",
+    "创作者实操：",
+    "镜头与动作：创作者上半身与脸保持在画面中，亲手指向并演示表格事实支持的日常痛点，表情真实而略显无奈。",
+    "英文台词：“" + pain + "”",
+    "11—18秒（Solution）",
+    "创作者实操：",
+    "镜头与动作：创作者的脸和上半身继续可见，双手亲自启动并使用产品，以连续手持中景展示事实支持的操作。",
+    "英文台词：“" + solution + "”",
+    "18—25秒（Proof）",
+    "创作者实操：",
+    "镜头与动作：同一创作者上半身保持在画面中，用手指出表格卖点支持的可见使用状态，以个人观察证明，不做商业化对比蒙太奇。",
+    "英文台词：“" + proof + "”",
+    "25—30秒（CTA）",
+    "真人出镜：",
+    "镜头与动作：创作者带着产品重新稳定对镜，脸在最后一帧仍清楚可见，以低压力口吻收尾并自然伸手结束录制。",
+    "英文台词：“" + cta + "”",
+    REQUIRED_PRODUCTION_LOCK_ZH,
+  ].join("\n");
 }
 
 function repeatedDialogue(word) {
@@ -79,6 +119,18 @@ async function main() {
     const missingTemplateBatch = structuredClone(promptBatch);
     missingTemplateBatch.tasks[0].prompt_en = missingTemplateBatch.tasks[0].prompt_en.replace(REQUIRED_USER_TEMPLATE_ZH, "");
     assert(validatePromptBatch(draft, missingTemplateBatch).some((item) => /mandatory Chinese user template/.test(item.message)));
+    const missingPersonaBatch = structuredClone(promptBatch);
+    missingPersonaBatch.tasks[0].prompt_en = missingPersonaBatch.tasks[0].prompt_en.replace("人物设定：", "");
+    assert(validatePromptBatch(draft, missingPersonaBatch).some((item) => /Missing exact label: 人物设定/.test(item.message)));
+    const missingSceneBatch = structuredClone(promptBatch);
+    missingSceneBatch.tasks[0].prompt_en = missingSceneBatch.tasks[0].prompt_en.replace("产品与场景：", "");
+    assert(validatePromptBatch(draft, missingSceneBatch).some((item) => /Missing exact label: 产品与场景/.test(item.message)));
+    const missingTimelineActionBatch = structuredClone(promptBatch);
+    missingTimelineActionBatch.tasks[0].prompt_en = missingTimelineActionBatch.tasks[0].prompt_en.replace("镜头与动作：", "");
+    assert(validatePromptBatch(draft, missingTimelineActionBatch).some((item) => /时间脚本缺少镜头与动作/.test(item.message)));
+    const dialogueMismatchBatch = structuredClone(promptBatch);
+    dialogueMismatchBatch.tasks[0].prompt_en = dialogueMismatchBatch.tasks[0].prompt_en.replace("英文台词：“", "英文台词：“extra ");
+    assert(validatePromptBatch(draft, dialogueMismatchBatch).some((item) => /逐字一致/.test(item.message)));
     const facelessBatch = structuredClone(promptBatch);
     facelessBatch.tasks[0].prompt_en = facelessBatch.tasks[0].prompt_en.replace("真人出镜：", "");
     assert(validatePromptBatch(draft, facelessBatch).some((item) => /UGC stage violation/.test(item.message)));
@@ -86,14 +138,22 @@ async function main() {
     missingVisibilityLockBatch.tasks[0].prompt_en = missingVisibilityLockBatch.tasks[0].prompt_en.replace(REQUIRED_PRODUCTION_LOCK_ZH, "");
     assert(validatePromptBatch(draft, missingVisibilityLockBatch).some((item) => /Chinese production lock/.test(item.message)));
     const facelessMiddleBatch = structuredClone(promptBatch);
-    facelessMiddleBatch.tasks[0].prompt_en = facelessMiddleBatch.tasks[0].prompt_en.replace("创作者的上半身和双手保持在画面中可见，亲自展示表格提供的痛点。", "创作者用双手展示痛点。");
+    facelessMiddleBatch.tasks[0].prompt_en = facelessMiddleBatch.tasks[0].prompt_en.replace("创作者上半身与脸保持在画面中，亲手指向并演示表格事实支持的日常痛点", "创作者用双手展示日常痛点");
     assert(validatePromptBatch(draft, facelessMiddleBatch).some((item) => /必须明确说明创作者的脸或上半身/.test(item.message)));
     const unsupportedUnboxBatch = structuredClone(promptBatch);
     unsupportedUnboxBatch.tasks[0].prompt_en += "\n用纯产品镜头展示开箱和包装。";
     assert(validatePromptBatch(draft, unsupportedUnboxBatch).some((item) => /packaging or unboxing/.test(item.message)));
     const englishInstructionsBatch = structuredClone(promptBatch);
-    englishInstructionsBatch.tasks[0].prompt_en = englishInstructionsBatch.tasks[0].prompt_en.replace("创作者露脸并在真实家居环境中直接对镜口播。", "The creator speaks directly to camera in a real home.");
+    englishInstructionsBatch.tasks[0].prompt_en = englishInstructionsBatch.tasks[0].prompt_en.replace("朋友手持镜头靠近", "The camera moves closer");
     assert(validatePromptBatch(draft, englishInstructionsBatch).some((item) => /提示词说明必须全部使用中文/.test(item.message)));
+    const harmlessCatchBatch = structuredClone(promptBatch);
+    harmlessCatchBatch.tasks[0].dialogue_en = repeatedDialogue("catch");
+    harmlessCatchBatch.tasks[0].prompt_en = promptFor(harmlessCatchBatch.tasks[0].dialogue_en);
+    assert.deepEqual(validatePromptBatch(draft, harmlessCatchBatch), [], "catch must not be mistaken for the standalone pet term cat");
+    const fabricPillsBatch = structuredClone(promptBatch);
+    fabricPillsBatch.tasks[0].dialogue_en = repeatedDialogue("pills");
+    fabricPillsBatch.tasks[0].prompt_en = promptFor(fabricPillsBatch.tasks[0].dialogue_en);
+    assert.deepEqual(validatePromptBatch(draft, fabricPillsBatch), [], "fabric pills must not be mistaken for medicine");
     const duplicateBatch = structuredClone(promptBatch);
     duplicateBatch.tasks[1].creative_signature = duplicateBatch.tasks[0].creative_signature;
     duplicateBatch.tasks[1].dialogue_en = duplicateBatch.tasks[0].dialogue_en;
@@ -157,7 +217,7 @@ async function main() {
     await fs.writeFile(lock, "locked");
     await assert.rejects(() => assertWorkbookUnlocked(input), /appears open in Excel/);
     await fs.rm(lock);
-    process.stdout.write(`${JSON.stringify({ ok: true, tests: ["auto-create-env", "placeholder-key-stop", "aliases", "empty-id", "local-path", "json-image-list", "mixed-images", "duplicate-images", "nine-image-limit", "embedded-image-preservation", "invalid-row", "invalid-video-count", "fact-relevant-diversity", "chinese-fact-room-detection", "ten-prompt-diversity", "mandatory-Chinese-template", "Chinese-production-lock", "Chinese-only-prompt-instructions", "five-stage-UGC-anchors", "full-video-creator-visibility-lock", "middle-stage-visible-creator", "fact-gated-unbox", "prompt-contract-version", "prompt-validation-report", "sqlite-idempotency", "two-stage-cli-finalize", "repeat-finalize-recovery", "backup", "workbook-lock"], sha256: sha256(await fs.readFile(input)) })}\n`);
+    process.stdout.write(`${JSON.stringify({ ok: true, tests: ["auto-create-env", "placeholder-key-stop", "aliases", "empty-id", "local-path", "json-image-list", "mixed-images", "duplicate-images", "nine-image-limit", "embedded-image-preservation", "invalid-row", "invalid-video-count", "fact-relevant-diversity", "chinese-fact-room-detection", "ten-prompt-diversity", "mandatory-Chinese-template", "Chinese-production-lock", "Chinese-only-prompt-instructions", "five-stage-UGC-anchors", "full-video-creator-visibility-lock", "middle-stage-visible-creator", "fact-gated-unbox", "fabric-pills-not-medicine", "prompt-contract-version", "prompt-validation-report", "sqlite-idempotency", "two-stage-cli-finalize", "repeat-finalize-recovery", "backup", "workbook-lock"], sha256: sha256(await fs.readFile(input)) })}\n`);
   } finally {
     await fs.rm(tmp, { recursive: true, force: true });
   }

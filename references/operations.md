@@ -16,6 +16,9 @@ The successful prompt-validation report also carries the current prompt-contract
 
 - `awaiting_approval`: submit only with the approved digest.
 - `queued` or `running` with a job ID: poll the existing job; never resubmit.
+- A finite local polling window ending while the provider still reports `queued` or `running`: keep the task `running`, record `poll_window_elapsed`, and resume the same job later. The default execute path has no task-level polling deadline.
+- Legacy `blocked/poll_timeout` rows with a job ID: restore `running` and poll the existing job. Do not create a replacement.
+- When every unfinished task already has a job ID, skip catalog and balance preflight; those checks guard new submissions and must not prevent GET-only polling or download of jobs that were already paid for.
 - A timed-out create without a recoverable job ID: retry with the stored idempotency key.
 - Before any new paid create, read the most recent `submission_started` event from SQLite and wait until 16 seconds have elapsed. Serialize this reservation so simultaneous workers cannot submit in the same interval.
 - `downloaded` with a valid final file: skip.
@@ -34,7 +37,7 @@ Sync after every execution wave and at process exit. Product status is:
 - `in_progress` when any task is queued or running;
 - `completed` when every task is downloaded;
 - `completed_with_errors` when all tasks are terminal and at least one failed;
-- `blocked` when global credentials, access, or balance prevents progress.
+- `blocked` only when global credentials, access, or balance prevents progress. A slow accepted job is `in_progress`, not `blocked`.
 
 Never delete SQLite or partial downloads automatically. A later run must be able to resume from both.
 

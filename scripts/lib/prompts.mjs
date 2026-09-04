@@ -5,7 +5,7 @@ export const REQUIRED_USER_TEMPLATE_ZH = [
   "全程使用自然美式英语真人口播，声音年轻、轻松、略带兴奋感，如同好友现场分享，拒绝播音腔与硬广感。确保准确唇形口型同步但不要夸张（Lip-sync）、自然换气停顿。眼神要自然，要适不能空洞，不能一直盯着一个地方看，要适当眨眼睛，不要字幕、贴纸、品牌水印、价格、购买小黄车按钮。严格避免脸部融化变形、衣服花纹闪烁变样、手指畸形、过度磨皮假面、无重力飘动及任何 AI 瑕疵。",
 ].join("\n");
 
-export const PROMPT_CONTRACT_VERSION = "2026-09-03-zh-v1";
+export const PROMPT_CONTRACT_VERSION = "2026-09-04-zh-timeline-v2";
 
 export const REQUIRED_PRODUCTION_LOCK_ZH = [
   "固定制作要求：生成规格为30秒、9:16竖屏、720p、24fps、真实美国TikTok UGC居家带货视频。使用普通iPhone后置摄像头由朋友手持跟拍，保留轻微自然晃动、偶尔自动曝光呼吸、真实室内环境白噪音与生活痕迹。禁止影棚布光、电影级运镜、未来科技、电视购物和赛博朋克风格。",
@@ -15,19 +15,34 @@ export const REQUIRED_PRODUCTION_LOCK_ZH = [
   "参考图用途：白底产品图仅用于保持产品外观、颜色、结构和身份一致；不得复制白底背景、影棚构图或纯产品展示方式到视频中。",
 ].join("\n\n");
 
-const LABELS = ["钩子（0-3秒）", "痛点（3-8秒）", "解决方案（8-19秒）", "证明（19-25秒）", "行动号召（25-30秒）", "英文口播台词："];
+const PERSONA_LABEL = "人物设定：";
+const PRODUCT_SCENE_LABEL = "产品与场景：";
+const SCRIPT_LABEL = "脚本结构与执行（Hook - Pain - Solution - Proof - CTA）：";
+const PRODUCTION_LOCK_LABEL = "固定制作要求：";
+const STAGE_DIALOGUE_LABEL = "英文台词：";
+const LABELS = [
+  PERSONA_LABEL,
+  PRODUCT_SCENE_LABEL,
+  SCRIPT_LABEL,
+  "0—5秒（Hook）",
+  "5—11秒（Pain）",
+  "11—18秒（Solution）",
+  "18—25秒（Proof）",
+  "25—30秒（CTA）",
+  PRODUCTION_LOCK_LABEL,
+];
 const UGC_STAGE_RULES = [
-  { label: "钩子（0-3秒）", next: "痛点（3-8秒）", marker: "真人出镜：", evidence: /(?:脸|面部|露脸|对镜|镜头|口播)/ },
-  { label: "痛点（3-8秒）", next: "解决方案（8-19秒）", marker: "创作者实操：", evidence: /(?:脸|上半身|身体|手|拿|放|使用|操作|演示|展示)/ },
-  { label: "解决方案（8-19秒）", next: "证明（19-25秒）", marker: "创作者实操：", evidence: /(?:脸|上半身|身体|手|拿|放|使用|操作|演示|展示)/ },
-  { label: "证明（19-25秒）", next: "行动号召（25-30秒）", marker: "创作者实操：", evidence: /(?:脸|上半身|身体|手|拿|放|使用|操作|演示|展示)/ },
-  { label: "行动号召（25-30秒）", next: "英文口播台词：", marker: "真人出镜：", evidence: /(?:脸|面部|露脸|对镜|镜头|口播)/ },
+  { label: "0—5秒（Hook）", next: "5—11秒（Pain）", marker: "真人出镜：", evidence: /(?:脸|面部|露脸|对镜|镜头|口播)/, minWords: 12, maxWords: 22 },
+  { label: "5—11秒（Pain）", next: "11—18秒（Solution）", marker: "创作者实操：", evidence: /(?:脸|上半身|身体|手|拿|放|使用|操作|演示|展示)/, minWords: 15, maxWords: 25 },
+  { label: "11—18秒（Solution）", next: "18—25秒（Proof）", marker: "创作者实操：", evidence: /(?:脸|上半身|身体|手|拿|放|使用|操作|演示|展示)/, minWords: 20, maxWords: 32 },
+  { label: "18—25秒（Proof）", next: "25—30秒（CTA）", marker: "创作者实操：", evidence: /(?:脸|上半身|身体|手|拿|放|使用|操作|演示|展示)/, minWords: 18, maxWords: 30 },
+  { label: "25—30秒（CTA）", next: PRODUCTION_LOCK_LABEL, marker: "真人出镜：", evidence: /(?:脸|面部|露脸|对镜|镜头|口播)/, minWords: 10, maxWords: 20 },
 ];
 
 const MIDDLE_STAGE_LABELS = [
-  ["痛点（3-8秒）", "解决方案（8-19秒）"],
-  ["解决方案（8-19秒）", "证明（19-25秒）"],
-  ["证明（19-25秒）", "行动号召（25-30秒）"],
+  ["5—11秒（Pain）", "11—18秒（Solution）"],
+  ["11—18秒（Solution）", "18—25秒（Proof）"],
+  ["18—25秒（Proof）", "25—30秒（CTA）"],
 ];
 
 const VISIBLE_CREATOR_EVIDENCE = /(?:(?:脸|面部|上半身|身体).{0,50}(?:可见|入镜|画面中|保留)|(?:可见|入镜|画面中|保留).{0,50}(?:脸|面部|上半身|身体))/;
@@ -37,9 +52,9 @@ const FACT_GATED_CONCEPTS = [
   { prompt: /(?:口红|化妆|化妆品|睫毛膏|lipstick|makeup|cosmetics?|mascara)/i, facts: /(?:口红|化妆|化妆品|睫毛膏|lipstick|makeup|cosmetics?|mascara)/i, label: "cosmetics" },
   { prompt: /(?:首饰|珠宝|项链|手链|耳环|jewelry|jewellery|necklace|bracelet|earrings?)/i, facts: /(?:首饰|珠宝|项链|手链|耳环|jewelry|jewellery|necklace|bracelet|earrings?)/i, label: "jewelry" },
   { prompt: /(?:剪刀|scissors?)/i, facts: /(?:剪刀|scissors?)/i, label: "scissors" },
-  { prompt: /(?:药物|药品|药片|medicine|medication|pills?)/i, facts: /(?:药物|药品|药片|medicine|medication|pills?)/i, label: "medicine" },
+  { prompt: /(?:药物|药品|药片|medicine|medication|tablets?|capsules?|(?:take|swallow|prescription)\s+(?:a\s+)?pills?)/i, facts: /(?:药物|药品|药片|medicine|medication|tablets?|capsules?|(?:take|swallow|prescription)\s+(?:a\s+)?pills?)/i, label: "medicine" },
   { prompt: /(?:婴儿|儿童|幼儿|孩子|baby|child|toddler|kid)/i, facts: /(?:婴儿|儿童|幼儿|孩子|baby|child|toddler|kid)/i, label: "child-related use" },
-  { prompt: /(?:狗|猫|宠物|dog|cat|pet)/i, facts: /(?:狗|猫|宠物|dog|cat|pet)/i, label: "pet-related use" },
+  { prompt: /(?:狗|猫|宠物|\bdog\b|\bcat\b|\bpet\b)/i, facts: /(?:狗|猫|宠物|\bdog\b|\bcat\b|\bpet\b)/i, label: "pet-related use" },
 ];
 
 export function countEnglishWords(text) {
@@ -79,13 +94,29 @@ function productFacts(draft, slot) {
   return [product.product_name, product.product_info, ...(product.claims || []).map((claim) => claim.text)].join(" ");
 }
 
-function containsEnglishInstructionProse(prompt, dialogue) {
+function normalizeDialogue(text) {
+  return String(text).replace(/\s+/g, " ").trim();
+}
+
+function extractStageDialogue(section) {
+  const start = section.indexOf(STAGE_DIALOGUE_LABEL);
+  if (start < 0) return "";
+  return section
+    .slice(start + STAGE_DIALOGUE_LABEL.length)
+    .trim()
+    .replace(/^[\s*_\x60"'“”‘’]+/, "")
+    .replace(/[\s*_\x60"'“”‘’]+$/, "")
+    .trim();
+}
+
+function containsEnglishInstructionProse(prompt, stageDialogues) {
   let instructions = String(prompt);
-  if (dialogue) instructions = instructions.replace(dialogue, "");
+  for (const dialogue of stageDialogues) if (dialogue) instructions = instructions.replace(dialogue, "");
   instructions = instructions
     .replace(REQUIRED_USER_TEMPLATE_ZH, "")
     .replace(REQUIRED_PRODUCTION_LOCK_ZH, "")
-    .replace(/\b(?:TikTok|UGC|iPhone|Lip-sync|AI|USB-C|USB|LED|MP4)\b/gi, "");
+    .replace(SCRIPT_LABEL, "")
+    .replace(/\b(?:TikTok|UGC|iPhone|Lip-sync|AI|USB-C|USB|LED|MP4|Hook|Pain|Solution|Proof|CTA)\b/gi, "");
   return /(?:\b[A-Za-z]+(?:['’-][A-Za-z]+)?\b[\s,;:'"()/-]*){2,}/.test(instructions);
 }
 
@@ -116,15 +147,38 @@ export function validatePromptBatch(draft, promptBatch) {
     }
     const words = countEnglishWords(dialogue);
     if (words < 100 || words > 115) errors.push({ task_key: key, message: `dialogue_en has ${words} words; expected 100-115` });
-    if (dialogue && !prompt.includes(dialogue)) errors.push({ task_key: key, message: "prompt_en must contain dialogue_en verbatim" });
     if (!prompt.includes(REQUIRED_USER_TEMPLATE_ZH)) errors.push({ task_key: key, message: "Missing exact mandatory Chinese user template" });
     if (!prompt.includes(REQUIRED_PRODUCTION_LOCK_ZH)) errors.push({ task_key: key, message: "Missing exact mandatory Chinese production lock" });
-    if (containsEnglishInstructionProse(prompt, dialogue)) errors.push({ task_key: key, message: "提示词说明必须全部使用中文；仅“英文口播台词”内容可使用英文" });
+    const persona = sectionText(prompt, PERSONA_LABEL, PRODUCT_SCENE_LABEL);
+    if (persona.length < 80) errors.push({ task_key: key, message: "人物设定必须具体描述美国创作者的年龄/身份、外观、服装和口播状态" });
+    for (const [label, pattern] of [
+      ["年龄或人物身份", /(?:\d{2}\s*[—–-]\s*\d{2}\s*岁|美国|女性|男性|妈妈|爸爸|学生|上班族|租客|屋主)/],
+      ["外观与真实质感", /(?:头发|发型|皮肤|毛孔|雀斑|胡茬|眼镜|素颜|妆)/],
+      ["服装", /(?:身穿|穿着|卫衣|T恤|衬衫|毛衣|上衣|裤|短裤|裙)/],
+      ["口播情绪与状态", /(?:语速|声音|语气|情绪|口吻|换气|手势)/],
+    ]) if (!pattern.test(persona)) errors.push({ task_key: key, message: `人物设定缺少：${label}` });
+    const productScene = sectionText(prompt, PRODUCT_SCENE_LABEL, SCRIPT_LABEL);
+    if (productScene.length < 80) errors.push({ task_key: key, message: "产品与场景必须具体描述产品外观、事实相关家居空间、生活痕迹和环境声音" });
+    for (const [label, pattern] of [
+      ["产品外观或结构", /(?:产品|机身|材质|颜色|按钮|手柄|刷头|容器|结构|外形)/],
+      ["事实相关家居空间", /(?:厨房|卧室|客厅|浴室|书房|家庭办公室|洗衣房|餐厅|玄关|家中|居家)/],
+      ["真实生活痕迹", /(?:生活痕迹|使用痕迹|水渍|湿毛巾|台面|沙发|地毯|桌面|杯|杂物|凌乱|开封)/],
+      ["环境声音", /(?:环境音|白噪音|水流|水声|电机|脚步|布料|房间回音|生活声音)/],
+    ]) if (!pattern.test(productScene)) errors.push({ task_key: key, message: `产品与场景缺少：${label}` });
+    const stageDialogues = [];
     for (const rule of UGC_STAGE_RULES) {
       const section = sectionText(prompt, rule.label, rule.next);
       if (!section.includes(rule.marker)) errors.push({ task_key: key, message: `UGC stage violation: ${rule.label} must contain ${rule.marker}` });
       else if (!rule.evidence.test(section)) errors.push({ task_key: key, message: `UGC stage violation: ${rule.label} lacks visible human action` });
+      if (!section.includes("镜头与动作：")) errors.push({ task_key: key, message: `时间脚本缺少镜头与动作：${rule.label}` });
+      const stageDialogue = extractStageDialogue(section);
+      stageDialogues.push(stageDialogue);
+      const stageWords = countEnglishWords(stageDialogue);
+      if (!stageDialogue) errors.push({ task_key: key, message: `时间脚本缺少逐段英文台词：${rule.label}` });
+      else if (stageWords < rule.minWords || stageWords > rule.maxWords) errors.push({ task_key: key, message: `${rule.label} 英文台词为 ${stageWords} 词；应为 ${rule.minWords}-${rule.maxWords} 词` });
     }
+    if (dialogue && normalizeDialogue(stageDialogues.join(" ")) !== normalizeDialogue(dialogue)) errors.push({ task_key: key, message: "dialogue_en 必须与五段“英文台词”按时间顺序逐字一致" });
+    if (containsEnglishInstructionProse(prompt, stageDialogues)) errors.push({ task_key: key, message: "提示词说明必须全部使用中文；仅五段“英文台词”内容可使用英文" });
     for (const [label, next] of MIDDLE_STAGE_LABELS) {
       const section = sectionText(prompt, label, next);
       if (!VISIBLE_CREATOR_EVIDENCE.test(section)) errors.push({ task_key: key, message: `UGC stage violation: ${label} 必须明确说明创作者的脸或上半身在画面中可见` });

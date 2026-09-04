@@ -45,11 +45,12 @@ function errorFrom(response, payload, raw) {
 }
 
 export class VintedClient {
-  constructor({ apiKey, baseUrl = "https://vinted.cam", pollMs = 4000, maxPollMs = 30 * 60 * 1000, timeoutMs = 60_000, maxRetries = 5 } = {}) {
+  constructor({ apiKey, baseUrl = "https://vinted.cam", pollMs = 4000, maxPollMs = 0, timeoutMs = 60_000, maxRetries = 5 } = {}) {
     this.apiKey = apiKey;
     this.baseUrl = baseUrl.replace(/\/$/, "");
     this.pollMs = pollMs;
-    this.maxPollMs = maxPollMs;
+    const numericMaxPollMs = Number(maxPollMs);
+    this.maxPollMs = Number.isFinite(numericMaxPollMs) && numericMaxPollMs > 0 ? numericMaxPollMs : 0;
     this.timeoutMs = timeoutMs;
     this.maxRetries = maxRetries;
     this.rateLimited = false;
@@ -154,7 +155,13 @@ export class VintedClient {
 
   async pollVideo(jobId) {
     const started = Date.now();
-    while (Date.now() - started <= this.maxPollMs) {
+    while (true) {
+      if (this.maxPollMs > 0 && Date.now() - started > this.maxPollMs) {
+        throw new ApiError(
+          `Video task ${jobId} is still pending after the configured polling window; the existing job remains submitted and can be resumed`,
+          { code: "poll_window_elapsed" },
+        );
+      }
       const payload = await this.getVideo(jobId);
       const value = payload?.data && typeof payload.data === "object" ? payload.data : payload;
       const status = String(value?.status || "").toLowerCase();
@@ -164,7 +171,6 @@ export class VintedClient {
       }
       await sleep(this.pollMs);
     }
-    throw new ApiError(`Video task ${jobId} exceeded the 30-minute wait limit`, { code: "poll_timeout" });
   }
 }
 

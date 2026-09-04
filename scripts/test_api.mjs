@@ -71,6 +71,7 @@ async function main() {
     if (jobMatch) {
       const id = decodeURIComponent(jobMatch[1]);
       if (id === "job-fail") return send(response, 200, { id, status: "failed", error: { code: "generation_failed", message: "mock terminal failure" } });
+      if (id === "job-long") return send(response, 200, { id, status: "running" });
       const count = (polls.get(id) || 0) + 1;
       polls.set(id, count);
       return count === 1 ? send(response, 200, { id, status: "running" }) : send(response, 200, { id, status: "completed", signed_url: "/media/video.mp4" });
@@ -120,6 +121,13 @@ async function main() {
     const completed = await client.pollVideo("job-ok");
     assert.equal(completedVideoUrl(completed), "/media/video.mp4");
     await assert.rejects(() => client.pollVideo("job-fail"), (error) => error instanceof ApiError && error.code === "generation_failed");
+    const unlimited = new VintedClient({ apiKey: "sk-test", baseUrl, pollMs: 1, timeoutMs: 1000, maxRetries: 0 });
+    assert.equal(unlimited.maxPollMs, 0, "polling must have no task-level deadline by default");
+    const windowed = new VintedClient({ apiKey: "sk-test", baseUrl, pollMs: 5, maxPollMs: 15, timeoutMs: 1000, maxRetries: 0 });
+    await assert.rejects(
+      () => windowed.pollVideo("job-long"),
+      (error) => error instanceof ApiError && error.code === "poll_window_elapsed" && /remains submitted/.test(error.message),
+    );
 
     const output = path.join(tmp, "video.mp4");
     await fs.writeFile(`${output}.part`, mp4.subarray(0, 12));
@@ -142,7 +150,7 @@ async function main() {
     );
     const zero = new VintedClient({ apiKey: "sk-zero", baseUrl, pollMs: 1, maxRetries: 0 });
     await assert.rejects(() => zero.preflight(), (error) => error instanceof ApiError && error.status === 402 && error.fatal);
-    process.stdout.write(`${JSON.stringify({ ok: true, tests: ["catalog-and-balance-preflight", "local-image-upload", "fixed-seedance-request", "202", "poll-success", "poll-422-failure", "idempotent-502-retry", "409-existing-id-recovery", "409-wait-and-retry", "429-backoff", "402-stop", "413-current-task-failure", "504-retry-limit", "relative-signed-url", "range-resume", "repeat-download-skip"] })}\n`);
+    process.stdout.write(`${JSON.stringify({ ok: true, tests: ["catalog-and-balance-preflight", "local-image-upload", "fixed-seedance-request", "202", "poll-success", "poll-422-failure", "poll-unlimited-by-default", "finite-poll-window-is-resumable", "idempotent-502-retry", "409-existing-id-recovery", "409-wait-and-retry", "429-backoff", "402-stop", "413-current-task-failure", "504-retry-limit", "relative-signed-url", "range-resume", "repeat-download-skip"] })}\n`);
   } finally {
     server.close();
     await once(server, "close");

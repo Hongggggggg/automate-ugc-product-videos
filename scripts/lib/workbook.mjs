@@ -420,7 +420,32 @@ export async function syncWorkbook({ manifest, stateRows, nodeModules, verify = 
   }
   for (const col of newHeaderCols) productSheet.getCell(headerRow, col).format = { fill: "#17324D", font: { bold: true, color: "#FFFFFF" }, wrapText: true };
   productSheet.freezePanes.freezeRows(headerRow + 1);
-  productSheet.getRangeByIndexes(headerRow + 1, statusCols["AI视频目标数"], Math.max(1, values.length - headerRow - 1), 2).format.numberFormat = "0";
+  const productDataRows = Math.max(1, values.length - headerRow - 1);
+  const statusWidths = {
+    "AI视频批次": 165,
+    "AI视频目标数": 88,
+    "AI视频已完成": 88,
+    "AI视频总体状态": 150,
+    "AI视频输出目录": 320,
+    "AI视频更新时间": 175,
+  };
+  for (const header of PRODUCT_STATUS_HEADERS) {
+    const col = statusCols[header];
+    const column = productSheet.getRangeByIndexes(headerRow, col, productDataRows + 1, 1);
+    column.format.columnWidthPx = statusWidths[header];
+    column.format.wrapText = true;
+  }
+  productSheet.getRangeByIndexes(headerRow + 1, statusCols["AI视频目标数"], productDataRows, 2).format = {
+    numberFormat: "0",
+    horizontalAlignment: "center",
+    verticalAlignment: "center",
+  };
+  productSheet.getRangeByIndexes(headerRow + 1, statusCols["AI视频总体状态"], productDataRows, 1).format = {
+    horizontalAlignment: "center",
+    verticalAlignment: "center",
+    wrapText: true,
+  };
+  productSheet.getRangeByIndexes(headerRow + 1, statusCols["AI视频更新时间"], productDataRows, 1).format.numberFormat = "yyyy-mm-dd hh:mm:ss";
 
   const taskSheet = getOrAddSheet(workbook, "AI视频任务");
   const merged = existingTaskRows(taskSheet);

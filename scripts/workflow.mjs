@@ -274,11 +274,11 @@ async function downloadExistingJob(client, jobId, initialResult, destination) {
 
 async function processTask(db, client, taskKey, submitNewVideo = null) {
   let task = getTask(db, taskKey);
+  let jobId = task.job_id;
   try {
     if (task.status === "downloaded" && await isValidMp4(task.output_file)) return { task_key: taskKey, status: "downloaded", reused: true };
     if (task.status === "downloaded") task = updateTask(db, taskKey, { status: task.job_id ? "running" : "failed", error_code: "missing_output", error_message: "Downloaded marker existed but the local MP4 was missing or invalid" });
     if (task.status === "failed") return { task_key: taskKey, status: "failed", skipped: true };
-    let jobId = task.job_id;
     if (!jobId) {
       const inputs = await imageInputsForTask(db, client, task);
       let created;
@@ -300,11 +300,18 @@ async function processTask(db, client, taskKey, submitNewVideo = null) {
     return { task_key: taskKey, status: "downloaded", file: task.output_file };
   } catch (error) {
     const apiError = error instanceof ApiError ? error : new ApiError(errorMessage(error), { code: "local_error" });
-    const blocked = apiError.fatal || ["poll_timeout", "signed_url_expired", "download_timeout", "download_error", "download_size_mismatch", "download_retries_exhausted"].includes(apiError.code);
+    const resumable = Boolean(jobId) && !apiError.fatal && (
+      apiError.status === 409
+      || apiError.status === 429
+      || apiError.status >= 500
+      || ["poll_window_elapsed", "poll_timeout", "signed_url_expired", "download_timeout", "download_error", "download_size_mismatch", "download_retries_exhausted", "network_error", "timeout"].includes(apiError.code)
+    );
+    const nextStatus = apiError.fatal ? "blocked" : (resumable ? "running" : "failed");
+    const eventType = apiError.fatal ? "task_blocked" : (resumable ? "task_waiting_to_resume" : "task_failed");
     const safeMessage = `${errorMessage(apiError)}${apiError.requestId ? ` [request_id=${apiError.requestId}]` : ""}`;
-    updateTask(db, taskKey, { status: blocked ? "blocked" : "failed", error_code: apiError.code, error_message: safeMessage }, blocked ? "task_blocked" : "task_failed");
+    updateTask(db, taskKey, { status: nextStatus, error_code: apiError.code, error_message: safeMessage }, eventType);
     if (apiError.fatal) throw apiError;
-    return { task_key: taskKey, status: blocked ? "blocked" : "failed", error: errorMessage(apiError) };
+    return { task_key: taskKey, status: nextStatus, error: errorMessage(apiError) };
   }
 }
 
@@ -320,7 +327,7 @@ async function executeBatch(manifestPath, manifest, options, { retryFailed = fal
     apiKey: key,
     baseUrl: options["base-url"] === true ? undefined : options["base-url"],
     pollMs: Number(options["poll-ms"] || 4000),
-    maxPollMs: Number(options["max-poll-ms"] || 30 * 60 * 1000),
+    maxPollMs: options["max-poll-ms"] === undefined ? 0 : Number(options["max-poll-ms"]),
     timeoutMs: Number(options["timeout-ms"] || 60_000),
     maxRetries: Number(options["max-retries"] || 5),
   });
@@ -331,7 +338,10 @@ async function executeBatch(manifestPath, manifest, options, { retryFailed = fal
       const count = resetFailedTasks(db, manifest.batch_id);
       addEvent(db, null, "retry_failed_requested", { count });
     }
-    if (!options["skip-preflight"]) {
+    const needsNewSubmission = listTasks(db, manifest.batch_id).some(
+      (row) => !row.job_id && ["awaiting_approval", "queued", "running"].includes(row.status),
+    );
+    if (!options["skip-preflight"] && needsNewSubmission) {
       try {
         await client.preflight();
       } catch (error) {
@@ -354,7 +364,10 @@ async function executeBatch(manifestPath, manifest, options, { retryFailed = fal
     const attempted = new Set();
     while (!fatal) {
       const rows = listTasks(db, manifest.batch_id);
-      const eligible = rows.filter((row) => !attempted.has(row.task_key) && ["awaiting_approval", "queued", "running", "blocked"].includes(row.status));
+      const eligible = rows.filter((row) => !attempted.has(row.task_key) && (
+        ["awaiting_approval", "queued", "running"].includes(row.status)
+        || (row.status === "blocked" && Boolean(row.job_id))
+      ));
       if (!eligible.length) break;
       const wave = eligible.slice(0, concurrency);
       for (const row of wave) attempted.add(row.task_key);
@@ -372,7 +385,10 @@ async function executeBatch(manifestPath, manifest, options, { retryFailed = fal
     }
     const rows = listTasks(db, manifest.batch_id);
     const counts = statusCounts(rows);
-    manifest.stage = rows.every((row) => row.status === "downloaded") ? "completed" : (fatal ? "blocked" : "executed_with_errors");
+    const hasActiveTasks = rows.some((row) => ["queued", "running"].includes(row.status));
+    manifest.stage = rows.every((row) => row.status === "downloaded")
+      ? "completed"
+      : (fatal ? "blocked" : (hasActiveTasks ? "in_progress" : "executed_with_errors"));
     manifest.updated_at = nowIso();
     await writeJsonAtomic(manifestPath, manifest);
     await synchronize(manifest, db, nodeModules, true);
