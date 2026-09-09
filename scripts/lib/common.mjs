@@ -121,7 +121,11 @@ export async function ensureVintedEnvFile(file) {
     if (error.code !== "ENOENT") throw error;
   }
   await fs.mkdir(path.dirname(file), { recursive: true });
-  const template = "# Save the Vinted API key locally. Never paste it into chat or commit this file.\nVINTED_API_KEY=sk-replace-locally\n";
+  const template = [
+    "# Save the Vinted API key locally. Never paste it into chat or commit this file.",
+    "VINTED_API_KEY=sk-replace-locally",
+    "",
+  ].join("\n");
   try {
     await fs.writeFile(file, template, { encoding: "utf8", flag: "wx" });
     return true;
@@ -131,17 +135,49 @@ export async function ensureVintedEnvFile(file) {
   }
 }
 
-export async function requireVintedKey(envFile) {
+export async function requireVintedKeys(envFile) {
   const created = await ensureVintedEnvFile(envFile);
   if (created) {
     throw new Error(`Created .env template at ${envFile}. Save VINTED_API_KEY there locally, then retry; do not paste the key into chat.`);
   }
   const values = await parseEnvFile(envFile);
-  const key = values.VINTED_API_KEY;
-  if (!key || !key.startsWith("sk-") || key === "sk-replace-locally") {
-    throw new Error(`VINTED_API_KEY is missing or still a placeholder in ${envFile}. Save the real key locally; do not paste it into chat.`);
+  if (!Object.prototype.hasOwnProperty.call(values, "VINTED_API_KEY")) {
+    throw new Error(`VINTED_API_KEY is missing in ${envFile}. Save the real key locally; do not paste the key into chat.`);
   }
-  return key;
+  const invalidNames = Object.keys(values).filter((name) => name.startsWith("VINTED_API_KEY_") && !/^VINTED_API_KEY_[2-9]\d*$/.test(name));
+  if (invalidNames.length) throw new Error(`Invalid numbered API key variables in ${envFile}: ${invalidNames.join(", ")}. Use VINTED_API_KEY_2, VINTED_API_KEY_3, and so on.`);
+  const entries = [
+    { name: "VINTED_API_KEY", number: 1 },
+    ...Object.keys(values)
+      .map((name) => ({ name, match: name.match(/^VINTED_API_KEY_([2-9]\d*)$/) }))
+      .filter((entry) => entry.match)
+      .map((entry) => ({ name: entry.name, number: Number(entry.match[1]) }))
+      .sort((left, right) => left.number - right.number),
+  ].map(({ name, number }) => ({
+    name,
+    slot: `key-${number}`,
+    key: validateVintedKey(name, values[name], envFile),
+  }));
+  const duplicate = entries.find((entry, index) => entries.findIndex((candidate) => candidate.key === entry.key) !== index);
+  if (duplicate) throw new Error(`Duplicate API key value detected at ${duplicate.name} in ${envFile}. Every configured slot must use a different key.`);
+  return entries;
+}
+
+export async function requireVintedKey(envFile) {
+  return (await requireVintedKeys(envFile))[0].key;
+}
+
+function validateVintedKey(name, key, envFile) {
+  const value = String(key ?? "").trim();
+  const placeholder = /replace|example|your[-_ ]?key|changeme|xxx/i.test(value);
+  if (!/^sk-[A-Za-z0-9._-]{3,}$/.test(value) || placeholder) {
+    throw new Error(`${name} is missing, malformed, or still a placeholder in ${envFile}. Save a real key locally; do not paste it into chat.`);
+  }
+  return value;
+}
+
+export function credentialIdForBatch(batchId, key) {
+  return crypto.createHmac("sha256", String(key)).update(String(batchId)).digest("hex");
 }
 
 export function sleep(ms) {
@@ -153,5 +189,5 @@ export function printJson(value) {
 }
 
 export function errorMessage(error) {
-  return String(error?.message || error || "Unknown error").replace(/Bearer\s+[^\s]+/gi, "Bearer [REDACTED]").slice(0, 2000);
+  return String(error?.message || error || "Unknown error").replace(/Bearer\s+[^\s]+/gi, "Bearer [REDACTED]").replace(/https?:\/\/[^\s<>"“”]+/gi, "[URL REDACTED]").replace(/\bsk-[A-Za-z0-9._-]+/g, "[KEY REDACTED]").slice(0, 2000);
 }

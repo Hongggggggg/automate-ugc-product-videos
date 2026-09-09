@@ -5,13 +5,14 @@ export const REQUIRED_USER_TEMPLATE_ZH = [
   "全程使用自然美式英语真人口播，声音年轻、轻松、略带兴奋感，如同好友现场分享，拒绝播音腔与硬广感。确保准确唇形口型同步但不要夸张（Lip-sync）、自然换气停顿。眼神要自然，要适不能空洞，不能一直盯着一个地方看，要适当眨眼睛，不要字幕、贴纸、品牌水印、价格、购买小黄车按钮。严格避免脸部融化变形、衣服花纹闪烁变样、手指畸形、过度磨皮假面、无重力飘动及任何 AI 瑕疵。",
 ].join("\n");
 
-export const PROMPT_CONTRACT_VERSION = "2026-09-04-zh-timeline-v2";
+export const PROMPT_CONTRACT_VERSION = "2026-09-07-zh-reviewed-v4";
 
 export const REQUIRED_PRODUCTION_LOCK_ZH = [
   "固定制作要求：生成规格为30秒、9:16竖屏、720p、24fps、真实美国TikTok UGC居家带货视频。使用普通iPhone后置摄像头由朋友手持跟拍，保留轻微自然晃动、偶尔自动曝光呼吸、真实室内环境白噪音与生活痕迹。禁止影棚布光、电影级运镜、未来科技、电视购物和赛博朋克风格。",
   "真人创作者全程使用自然美式英语口播，声音年轻、放松、略带兴奋，像向朋友分享好物；口型同步准确但克制，换气自然，禁止播音腔和硬广腔。禁止字幕、贴纸、品牌水印、价格、购物车按钮及任何购买界面。避免脸部融化、身份漂移、衣服花纹变化、手或手指畸形、过度磨皮假面、物体漂浮、不可能动作及任何可见AI瑕疵。",
-  "同一位创作者始终是主要人物：钩子和行动号召阶段必须露脸并直接对镜口播；痛点、解决方案和证明阶段必须由该创作者亲自操作，身体或双手清楚可见。创作者的脸必须出现在每个镜头中，包括第一帧和最后一帧，并在至少70%的时长内占据有意义的画面面积。中间阶段可以靠近双手，但同一画面仍须保留创作者的脸或上半身。最多使用两次自然跳切。严禁纯产品或纯道具镜头、产品美化镜头序列、纯旁白蒙太奇、无人露脸桌面展示，以及商业广告式前后对比蒙太奇。只使用表格事实明确允许的产品、场景和道具，禁止无关或未提供的道具。",
+  "同一位创作者始终是主要人物：钩子和行动号召阶段必须露脸并直接对镜口播；痛点、解决方案和证明阶段必须由该创作者亲自操作，身体或双手清楚可见。创作者的脸必须出现在每个镜头中，包括第一帧和最后一帧，并在至少70%的时长内占据有意义的画面面积。中间阶段可以靠近双手，但同一画面仍须保留创作者的脸或上半身。最多使用两次自然跳切。严禁纯产品或纯道具镜头、产品美化镜头序列、纯旁白蒙太奇、无人露脸桌面展示，以及商业广告式前后对比蒙太奇。产品、演示道具、痛点状态和证明动作必须由表格事实支持；允许与房间合理匹配、仅作背景且不参与操作或证明卖点的少量日常陈设，不暗示配件随产品附送。",
   "创作者眼神自然专注，不空洞；视线应在镜头、产品和操作之间合理移动，适当自然眨眼，不能一直盯着同一个位置。",
+  "家居与拍摄质感：选择维护良好、舒适、有审美但普通人真实居住的现代美式家庭，家具柜体完整，墙面与台面干净完好，材质自然可信。背景保留少量日常陈设与轻微使用痕迹，例如随手放的杯子、叠放的毛巾、书本或小型家电，摆放松弛而有秩序，操作区域清楚；不把家拍成空无一物的样板间。禁止残破柜门、掉漆开裂、发霉墙面、脏污油垢、垃圾堆积、廉价破败感、豪宅炫富或刻意布景。以柔和侧窗自然光为主，肤色和白平衡自然，保留皮肤与家居纹理，背景适度清晰；近距离平视或略低的台面高度中近景，人物与产品同框，仅有轻微手机手持漂移，禁止戏剧性光影、重滤镜、过度虚化、刻意压暗或剧烈晃动。",
   "参考图用途：白底产品图仅用于保持产品外观、颜色、结构和身份一致；不得复制白底背景、影棚构图或纯产品展示方式到视频中。",
 ].join("\n\n");
 
@@ -45,7 +46,11 @@ const MIDDLE_STAGE_LABELS = [
   ["18—25秒（Proof）", "25—30秒（CTA）"],
 ];
 
-const VISIBLE_CREATOR_EVIDENCE = /(?:(?:脸|面部|上半身|身体).{0,50}(?:可见|入镜|画面中|保留)|(?:可见|入镜|画面中|保留).{0,50}(?:脸|面部|上半身|身体))/;
+const VISIBLE_CREATOR_EVIDENCE = /(?:(?:脸|面部|上半身)[^。！？\n]{0,35}(?:可见|入镜|画面中|保留)|(?:可见|入镜|画面中|保留)[^。！？\n]{0,35}(?:脸|面部|上半身)|露脸|直接对镜口播)/;
+const HIDDEN_CREATOR_CONTRADICTION = /(?:(?:脸|面部|上半身)[^。！？\n]{0,20}(?:不可见|不再可见|不入镜|不出镜|被遮挡|离开画面|画面外)|(?:看不见|不露脸|不见脸|背对镜头|仅(?:有|拍|保留)?(?:双手|手部|背部)|只(?:拍|见)(?:产品|双手|背部)))/;
+const CREATIVE_DIMENSIONS = ["persona", "room", "hook", "demo", "proof", "cta"];
+const REVIEW_CHECKS = ["factual_support", "creator_visibility", "creative_alignment", "natural_dialogue", "home_visual_quality"];
+
 
 const FACT_GATED_CONCEPTS = [
   { prompt: /(?:开箱|包装|拆盒|unbox|unboxing|package|packaging|boxed)/i, facts: /(?:开箱|包装|拆盒|unbox|unboxing|package|packaging|boxed)/i, label: "packaging or unboxing" },
@@ -122,6 +127,7 @@ function containsEnglishInstructionProse(prompt, stageDialogues) {
 
 export function validatePromptBatch(draft, promptBatch) {
   const errors = [];
+  if (!Array.isArray(promptBatch?.tasks) || promptBatch.tasks.some((task) => !task || typeof task !== "object" || Array.isArray(task))) return [{ field: "tasks", message: "tasks must be an array of task objects" }];
   if (promptBatch?.schema_version !== "1.0") errors.push({ field: "schema_version", message: "Must equal 1.0" });
   if (promptBatch?.batch_id !== draft.batch_id) errors.push({ field: "batch_id", message: "Does not match draft batch_id" });
   const expected = new Map(draft.task_slots.map((slot) => [slot.task_key, slot]));
@@ -146,6 +152,7 @@ export function validatePromptBatch(draft, promptBatch) {
       previous = Math.max(previous, index);
     }
     const words = countEnglishWords(dialogue);
+    if (isRepetitiveDialogue(dialogue)) errors.push({ task_key: key, message: "英文口播包含重复填充词或重复短语，必须重写为自然连贯的美式英语" });
     if (words < 100 || words > 115) errors.push({ task_key: key, message: `dialogue_en has ${words} words; expected 100-115` });
     if (!prompt.includes(REQUIRED_USER_TEMPLATE_ZH)) errors.push({ task_key: key, message: "Missing exact mandatory Chinese user template" });
     if (!prompt.includes(REQUIRED_PRODUCTION_LOCK_ZH)) errors.push({ task_key: key, message: "Missing exact mandatory Chinese production lock" });
@@ -163,8 +170,13 @@ export function validatePromptBatch(draft, promptBatch) {
       ["产品外观或结构", /(?:产品|机身|材质|颜色|按钮|手柄|刷头|容器|结构|外形)/],
       ["事实相关家居空间", /(?:厨房|卧室|客厅|浴室|书房|家庭办公室|洗衣房|餐厅|玄关|家中|居家)/],
       ["真实生活痕迹", /(?:生活痕迹|使用痕迹|水渍|湿毛巾|台面|沙发|地毯|桌面|杯|杂物|凌乱|开封)/],
+      ["维护良好的家居", /(?:维护良好|保养良好|干净完好|完整整洁)/],
+      ["自然光与真实质感", /(?:侧窗|窗光|自然光)/],
+      ["具体日常背景陈设", /(?:杯子|毛巾|书本|绿植|台灯|小型家电|咖啡机|靠垫|收纳篮)/],
       ["环境声音", /(?:环境音|白噪音|水流|水声|电机|脚步|布料|房间回音|生活声音)/],
     ]) if (!pattern.test(productScene)) errors.push({ task_key: key, message: `产品与场景缺少：${label}` });
+    const sceneInstructions = prompt.replace(REQUIRED_PRODUCTION_LOCK_ZH, "");
+    if (hasAffirmativeConcept(sceneInstructions, /(?:残破柜|破损柜|掉漆|开裂|发霉|垃圾堆积|空无一物|家徒四壁)/)) errors.push({ task_key: key, message: "家居场景包含破败或空置指令，与维护良好且有生活感的要求矛盾" });
     const stageDialogues = [];
     for (const rule of UGC_STAGE_RULES) {
       const section = sectionText(prompt, rule.label, rule.next);
@@ -179,13 +191,15 @@ export function validatePromptBatch(draft, promptBatch) {
     }
     if (dialogue && normalizeDialogue(stageDialogues.join(" ")) !== normalizeDialogue(dialogue)) errors.push({ task_key: key, message: "dialogue_en 必须与五段“英文台词”按时间顺序逐字一致" });
     if (containsEnglishInstructionProse(prompt, stageDialogues)) errors.push({ task_key: key, message: "提示词说明必须全部使用中文；仅五段“英文台词”内容可使用英文" });
-    for (const [label, next] of MIDDLE_STAGE_LABELS) {
-      const section = sectionText(prompt, label, next);
-      if (!VISIBLE_CREATOR_EVIDENCE.test(section)) errors.push({ task_key: key, message: `UGC stage violation: ${label} 必须明确说明创作者的脸或上半身在画面中可见` });
+    for (const rule of UGC_STAGE_RULES) {
+      const section = sectionText(prompt, rule.label, rule.next);
+      const action = section.split(STAGE_DIALOGUE_LABEL)[0];
+      if (hasAffirmativeConcept(action, HIDDEN_CREATOR_CONTRADICTION)) errors.push({ task_key: key, message: `UGC stage violation: ${rule.label} 镜头明确隐藏创作者，与真人可见性要求矛盾` });
+      if (!VISIBLE_CREATOR_EVIDENCE.test(action)) errors.push({ task_key: key, message: `UGC stage violation: ${rule.label} 必须明确说明创作者的脸或上半身在画面中可见` });
     }
     const facts = productFacts(draft, expected.get(key));
     for (const concept of FACT_GATED_CONCEPTS) {
-      if (concept.prompt.test(prompt) && !concept.facts.test(facts)) errors.push({ task_key: key, message: `Unsupported visual concept not found in supplied facts: ${concept.label}` });
+      if (hasAffirmativeConcept(prompt, concept.prompt) && !hasAffirmativeConcept(facts, concept.facts)) errors.push({ task_key: key, message: `Unsupported visual concept not found in supplied facts: ${concept.label}` });
     }
     const signature = String(task.creative_signature || "");
     const signatureParts = signature.split("|").map((part) => part.trim()).filter(Boolean);
@@ -197,7 +211,8 @@ export function validatePromptBatch(draft, promptBatch) {
     }
     const allowedClaims = new Set(expected.get(key).allowed_claim_ids);
     if (!Array.isArray(task.claim_ids) || !task.claim_ids.length) errors.push({ task_key: key, message: "claim_ids must contain at least one supplied claim" });
-    for (const claimId of task.claim_ids || []) if (!allowedClaims.has(claimId)) errors.push({ task_key: key, message: `Unknown claim ID: ${claimId}` });
+    for (const claimId of Array.isArray(task.claim_ids) ? task.claim_ids : []) if (!allowedClaims.has(claimId)) errors.push({ task_key: key, message: `Unknown claim ID: ${claimId}` });
+    errors.push(...validateEvidenceBindings(draft, expected.get(key), task));
   }
 
   for (const key of expected.keys()) if (!received.has(key)) errors.push({ task_key: key, message: "Missing task" });
@@ -206,7 +221,11 @@ export function validatePromptBatch(draft, promptBatch) {
     const siblings = (promptBatch?.tasks || []).filter((task) => expected.get(task.task_key)?.product_id === product.product_id);
     const signatures = new Set();
     const openings = new Set();
+    const visualScripts = new Set();
     for (const task of siblings) {
+      const visual = visualScript(task.prompt_en);
+      if (visualScripts.has(visual)) errors.push({ task_key: task.task_key, message: "Duplicate visual script for product; changing signature or dialogue alone is not a new creative variant" });
+      visualScripts.add(visual);
       const signature = String(task.creative_signature || "").toLowerCase();
       if (signatures.has(signature)) errors.push({ task_key: task.task_key, message: "Duplicate creative_signature for product" });
       signatures.add(signature);
@@ -224,7 +243,7 @@ export function validatePromptBatch(draft, promptBatch) {
   return errors;
 }
 
-export function calculateApprovalDigest(manifest) {
+export function calculateBatchIntegrityDigest(manifest) {
   const payload = {
     batch_id: manifest.batch_id,
     model: manifest.settings.model,
@@ -238,5 +257,133 @@ export function calculateApprovalDigest(manifest) {
       images: task.images,
     })),
   };
+  if (manifest.prompt_review?.sha256) payload.semantic_review_hash = manifest.prompt_review.sha256;
+  if (manifest.reference_image_review) payload.reference_image_review_hash = sha256(stableStringify(manifest.reference_image_review));
+  if (manifest.prompt_batch) payload.prompt_batch_hash = sha256(stableStringify(manifest.prompt_batch));
   return sha256(stableStringify(payload));
+}
+
+// Backward-compatible export for older manifests and external test fixtures.
+// This value is an integrity checksum; it is no longer a user-approval token.
+export const calculateApprovalDigest = calculateBatchIntegrityDigest;
+
+
+// These are deliberately conservative structural checks, not a semantic fact checker.
+function hasAffirmativeConcept(text, pattern) {
+  const matches = String(text).matchAll(new RegExp(pattern.source, pattern.flags.replace("g", "") + "g"));
+  for (const match of matches) {
+    const prefix = String(text).slice(Math.max(0, match.index - 40), match.index);
+    if (/(?:禁止|严禁|避免|不要|不得|无需|不|without\b|no\b|never\b|not\b|don't\b|do not\b)(?:使用|出现|加入|展示|添加|涉及|接触)?\s*[^，,;；。!?\n]{0,12}$/i.test(prefix)) continue;
+    return true;
+  }
+  return false;
+}
+
+function isRepetitiveDialogue(text) {
+  const words = normalizedWords(text);
+  if (words.length < 30) return false;
+  const counts = new Map();
+  for (const word of words) counts.set(word, (counts.get(word) || 0) + 1);
+  if (counts.size / words.length < 0.3 || Math.max(...counts.values()) / words.length > 0.18) return true;
+  const phrases = new Map();
+  for (let i = 0; i <= words.length - 4; i += 1) {
+    const phrase = words.slice(i, i + 4).join(" ");
+    phrases.set(phrase, (phrases.get(phrase) || 0) + 1);
+  }
+  return [...phrases.values()].some((count) => count >= 4);
+}
+
+function visualScript(prompt) {
+  const text = String(prompt || "");
+  return [sectionText(text, PERSONA_LABEL, PRODUCT_SCENE_LABEL), sectionText(text, PRODUCT_SCENE_LABEL, SCRIPT_LABEL),
+    ...UGC_STAGE_RULES.map((rule) => sectionText(text, rule.label, rule.next).split(STAGE_DIALOGUE_LABEL)[0]),
+  ].join("\n").replace(/\s+/g, "").trim();
+}
+
+function validateEvidenceBindings(draft, slot, task) {
+  const errors = [];
+  const add = (message) => errors.push({ task_key: task.task_key, message });
+  const prompt = String(task.prompt_en || "");
+  const sections = {
+    persona: sectionText(prompt, PERSONA_LABEL, PRODUCT_SCENE_LABEL),
+    room: sectionText(prompt, PRODUCT_SCENE_LABEL, SCRIPT_LABEL),
+    hook: sectionText(prompt, UGC_STAGE_RULES[0].label, UGC_STAGE_RULES[0].next).split(STAGE_DIALOGUE_LABEL)[0],
+    demo: sectionText(prompt, UGC_STAGE_RULES[2].label, UGC_STAGE_RULES[2].next).split(STAGE_DIALOGUE_LABEL)[0],
+    proof: sectionText(prompt, UGC_STAGE_RULES[3].label, UGC_STAGE_RULES[3].next).split(STAGE_DIALOGUE_LABEL)[0],
+    cta: sectionText(prompt, UGC_STAGE_RULES[4].label, UGC_STAGE_RULES[4].next).split(STAGE_DIALOGUE_LABEL)[0],
+  };
+  for (const dimension of CREATIVE_DIMENSIONS) {
+    const plan = task.creative_plan?.[dimension];
+    if (!plan || typeof plan.assignment !== "string" || plan.assignment !== slot.diversity_assignment?.[dimension]) add(`creative_plan.${dimension}.assignment must match the task slot`);
+    if (typeof plan?.evidence !== "string" || plan.evidence.trim().length < 8 || !sections[dimension].includes(plan.evidence)) add(`creative_plan.${dimension}.evidence must quote at least 8 characters from its actual instruction section`);
+  }
+  const product = draft.products.find((item) => item.product_id === slot.product_id);
+  if (!Array.isArray(task.fact_bindings) || !task.fact_bindings.length) {
+    add("fact_bindings must trace claims, actions, and props to exact supplied fact quotations");
+    return errors;
+  }
+  const boundClaims = new Set();
+  let hasAction = false;
+  for (const binding of task.fact_bindings) {
+    if (!binding || !["claim", "action", "prop"].includes(binding.kind)) { add("fact_bindings.kind must be claim, action, or prop"); continue; }
+    if (typeof binding.prompt_quote !== "string" || binding.prompt_quote.trim().length < 4 || !prompt.includes(binding.prompt_quote)) add("fact_bindings.prompt_quote must be an exact nonempty quotation from this prompt");
+    let source = "";
+    if (binding.source_type === "product_name") source = product?.product_name || "";
+    else if (binding.source_type === "product_info") source = product?.product_info || "";
+    else if (binding.source_type === "claim") {
+      source = product?.claims?.find((claim) => claim.id === binding.claim_id)?.text || "";
+      if (!(Array.isArray(task.claim_ids) && task.claim_ids.includes(binding.claim_id))) add("fact_bindings.claim_id must be listed in this task's claim_ids");
+      if (source) boundClaims.add(binding.claim_id);
+    } else add("fact_bindings.source_type must be product_name, product_info, or claim");
+    if (typeof binding.source_quote !== "string" || binding.source_quote.trim().length < 2 || !source.includes(binding.source_quote)) add("fact_bindings.source_quote must be an exact quotation from the specified supplied source");
+    if (binding.kind === "action") hasAction = true;
+  }
+  for (const claimId of Array.isArray(task.claim_ids) ? task.claim_ids : []) if (!boundClaims.has(claimId)) add(`Used claim ${claimId} is missing an exact source binding`);
+  if (!hasAction) add("fact_bindings must include the demonstrated action; semantic review must check completeness for all actions and props");
+  return errors;
+}
+
+export function calculateSemanticTaskHash(draft, task) {
+  const slot = draft.task_slots?.find((item) => item.task_key === task.task_key);
+  const product = draft.products?.find((item) => item.product_id === slot?.product_id);
+  return sha256(stableStringify({ prompt_contract_version: PROMPT_CONTRACT_VERSION, batch_id: draft.batch_id, task, slot, product }));
+}
+
+export function calculateSemanticReviewHash(review) {
+  return sha256(stableStringify(review));
+}
+
+// This checks the review record against the reviewed inputs; it does not authenticate
+// reviewer identity or semantic judgement. Independent review is a workflow duty.
+export function validateSemanticReview(draft, promptBatch, review, { allowTestFixture = false } = {}) {
+  const errors = [];
+  const add = (message, key) => errors.push({ ...(key ? { task_key: key } : {}), field: "semantic_review", message });
+  if (!review || typeof review !== "object" || Array.isArray(review)) return [{ field: "semantic_review", message: "An independent semantic review sidecar is required" }];
+  if (review.schema_version !== "1.0") add("Semantic review schema_version must equal 1.0");
+  if (review.batch_id !== draft.batch_id) add("Semantic review batch_id does not match the draft");
+  if (review.prompt_contract_version !== PROMPT_CONTRACT_VERSION) add("Semantic review contract version is stale");
+  if (review.test_fixture === true && !allowTestFixture) add("TEST_FIXTURE review cannot authorize real production work");
+  if (!Array.isArray(review.tasks)) { add("Semantic review tasks must be an array"); return errors; }
+  if (!Array.isArray(promptBatch?.tasks)) { add("Prompt batch tasks must be an array before semantic review"); return errors; }
+  if (promptBatch.tasks.some((task) => !task || typeof task !== "object" || Array.isArray(task))) return [{ field: "tasks", message: "tasks must contain task objects" }];
+  const expected = new Map(promptBatch.tasks.map((task) => [task.task_key, task]));
+  const seen = new Set();
+  for (const item of review.tasks) {
+    const key = item?.task_key;
+    if (!expected.has(key)) { add("Unknown task in semantic review", key); continue; }
+    if (seen.has(key)) add("Duplicate task in semantic review", key);
+    seen.add(key);
+    if (item.task_hash !== calculateSemanticTaskHash(draft, expected.get(key))) add("Semantic review task hash is stale or does not match all prompt, plan, and fact inputs", key);
+    const reviewer = item.reviewer;
+    if (!reviewer || typeof reviewer.id !== "string" || reviewer.id.trim().length < 3 || !["human", "agent"].includes(reviewer.kind) || reviewer.independent_of_author !== true || typeof reviewer.method !== "string" || reviewer.method.trim().length < 20) add("Each task needs an identified independent reviewer and a concrete review method", key);
+    if (typeof item.reviewed_at !== "string" || !/^\d{4}-\d{2}-\d{2}T/.test(item.reviewed_at) || !Number.isFinite(Date.parse(item.reviewed_at))) add("Semantic review must have a valid ISO reviewed_at timestamp", key);
+    if (item.verdict !== "approved") add("Semantic review must explicitly approve the task", key);
+    if (!Array.isArray(item.findings) || item.findings.length) add("Semantic review has unresolved findings or is missing its findings list", key);
+    for (const name of REVIEW_CHECKS) {
+      const check = item.checks?.[name];
+      if (check?.ok !== true || typeof check.evidence !== "string" || check.evidence.trim().length < 20) add(`Semantic review ${name} must pass with a concrete evidence explanation`, key);
+    }
+  }
+  for (const key of expected.keys()) if (!seen.has(key)) add("Missing task in independent semantic review", key);
+  return errors;
 }

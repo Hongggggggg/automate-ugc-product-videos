@@ -18,8 +18,8 @@ const FIELD_ALIASES = {
   video_count: ["video_count", "videocount", "videos", "视频数量", "生成数量", "视频数"],
 };
 const REQUIRED_FIELDS = ["product_name", "product_images", "product_info", "selling_points", "video_count"];
-const PRODUCT_STATUS_HEADERS = ["AI视频批次", "AI视频目标数", "AI视频已完成", "AI视频总体状态", "AI视频输出目录", "AI视频更新时间"];
-export const TASK_HEADERS = ["task_key", "batch_id", "product_id", "product_name", "variant_no", "creative_signature", "claim_ids", "中文提示词（含英文口播）", "review_status", "run_status", "job_id", "output_file", "error", "updated_at"];
+const PRODUCT_STATUS_HEADERS = ["AI视频批次", "AI视频目标数", "AI视频已完成", "AI视频总体状态", "AI视频输出目录", "AI视频更新时间", "AI视频验收通过数", "AI视频内容验收状态"];
+export const TASK_HEADERS = ["task_key", "batch_id", "product_id", "product_name", "variant_no", "creative_signature", "claim_ids", "中文提示词（含英文口播）", "review_status", "run_status", "api_key_slot", "job_id", "output_file", "error", "updated_at", "qa_status", "qa_report_file", "qa_checked_at"];
 
 const ALIAS_LOOKUP = new Map();
 for (const [field, aliases] of Object.entries(FIELD_ALIASES)) {
@@ -46,12 +46,26 @@ function mapHeaderRow(row) {
   return mapping;
 }
 
+// Range.values starts at the used range origin, not at A1. Keep all internal
+// coordinates absolute so row identities and drawing anchors use the same basis.
+function absoluteSheetValues(sheet) {
+  const used = sheet.getUsedRange(true);
+  if (!used) return [];
+  const values = Array.from({ length: used.rowIndex }, () => []);
+  for (const row of used.values || []) values.push([...Array(used.columnIndex).fill(null), ...row]);
+  return values;
+}
+
+function sourceRowFingerprint(values, mapping) {
+  const fields = Object.fromEntries(REQUIRED_FIELDS.map((field) => [field, text(values[mapping[field]])]));
+  return sha256(stableStringify(fields));
+}
+
 function findProductSheet(workbook) {
   const candidates = [];
   for (const sheet of workbook.worksheets.items) {
     if (sheet.name === "AI视频任务") continue;
-    const used = sheet.getUsedRange(true);
-    const values = used?.values || [];
+    const values = absoluteSheetValues(sheet);
     for (let row = 0; row < Math.min(10, values.length); row += 1) {
       const mapping = mapHeaderRow(values[row] || []);
       const score = Object.keys(mapping).length;
@@ -191,7 +205,7 @@ function diversityAssignment(index, product) {
     cta: DIVERSITY.cta,
   };
   const keys = Object.keys(pools);
-  return Object.fromEntries(keys.map((key, dimension) => [key, pools[key][(index * (dimension * 2 + 1) + dimension) % pools[key].length]]));
+  return Object.fromEntries(keys.map((key, dimension) => [key, pools[key][(index + dimension) % pools[key].length]]));
 }
 
 export async function buildDraft({ input, nodeModules, python, outputRoot }) {
@@ -202,7 +216,9 @@ export async function buildDraft({ input, nodeModules, python, outputRoot }) {
   for (const [rawIndex, { row, values }] of inspected.rawRows.entries()) {
     const excelRow = row + 1;
     const get = (field) => text(values[inspected.selected.mapping[field]]);
-    const productId = get("product_id") || `ROW-${String(rawIndex + 1).padStart(6, "0")}`;
+    const sourceProductId = get("product_id");
+    const productId = sourceProductId || `ROW-${String(rawIndex + 1).padStart(6, "0")}`;
+    const sourceIdentity = { source_product_id: sourceProductId, source_row_fingerprint: sourceRowFingerprint(values, inspected.selected.mapping) };
     const errors = [];
     const productName = get("product_name");
     const productInfo = get("product_info");
@@ -234,11 +250,11 @@ export async function buildDraft({ input, nodeModules, python, outputRoot }) {
     if (!images.length) errors.push("At least one product image is required");
     if (images.length > 9) errors.push("A product may use at most 9 image references");
     if (errors.length) {
-      invalidRows.push({ workbook_row: excelRow, product_id: productId, errors });
+      invalidRows.push({ workbook_row: excelRow, product_id: productId, ...sourceIdentity, errors });
       continue;
     }
     const claims = splitClaims(sellingPointsText).map((claim, index) => ({ id: `C${String(index + 1).padStart(2, "0")}`, text: claim }));
-    products.push({ product_id: productId, product_name: productName, product_info: productInfo, claims, video_count: videoCount, workbook_row: excelRow, images });
+    products.push({ product_id: productId, product_name: productName, product_info: productInfo, claims, video_count: videoCount, workbook_row: excelRow, ...sourceIdentity, images });
   }
   if (!products.length) throw new Error(`No valid product rows. Invalid rows: ${JSON.stringify(invalidRows)}`);
   const taskSlots = [];
@@ -304,12 +320,11 @@ function productStatus(rows) {
   if (rows.some((row) => row.status === "blocked")) return "blocked";
   if (rows.length && rows.every((row) => row.status === "downloaded")) return "completed";
   if (rows.length && rows.every((row) => ["downloaded", "failed"].includes(row.status))) return "completed_with_errors";
-  if (rows.some((row) => ["queued", "running"].includes(row.status))) return "in_progress";
-  return "awaiting_approval";
+  if (rows.some((row) => ["queued", "submission_unknown", "running"].includes(row.status))) return "in_progress";
+  return "ready";
 }
 
 function taskRow(record) {
-  const approved = ["queued", "running", "downloaded", "failed", "blocked"].includes(record.status);
   return [
     record.task_key,
     record.batch_id,
@@ -319,12 +334,16 @@ function taskRow(record) {
     record.creative_signature,
     JSON.parse(record.claim_ids_json || "[]").join(", "),
     record.prompt_en,
-    approved ? "approved" : "awaiting_approval",
+    record.status === "drafted" ? "pending" : "reviewed",
     record.status,
+    record.credential_slot || "",
     record.job_id || "",
     record.output_file || "",
     [record.error_code, record.error_message].filter(Boolean).join(": "),
     record.updated_at,
+    record.qa_status || "pending",
+    record.qa_report_file || "",
+    record.qa_checked_at || "",
   ];
 }
 
@@ -340,7 +359,7 @@ function existingTaskRows(sheet) {
     result.set(key, TASK_HEADERS.map((header) => {
       const candidates = header === "中文提示词（含英文口播）" ? [header, "prompt_en"] : [header];
       const index = candidates.map((candidate) => headers.indexOf(candidate)).find((candidate) => candidate >= 0);
-      return index === undefined ? "" : (row[index] ?? "");
+      return index === undefined ? (header === "qa_status" ? "pending" : "") : (row[index] ?? "");
     }));
   }
   return result;
@@ -354,6 +373,48 @@ function getOrAddSheet(workbook, name) {
   }
 }
 
+function resolveProductRows(manifest, selected) {
+  const { values, mapping, headerRow } = selected;
+  const currentRows = [];
+  for (let row = headerRow + 1; row < values.length; row += 1) {
+    const cells = values[row] || [];
+    if (!Object.values(mapping).some((col) => text(cells[col]))) continue;
+    currentRows.push({ row, productId: text(cells[mapping.product_id]), fingerprint: sourceRowFingerprint(cells, mapping) });
+  }
+  const resolved = new Map();
+  const claimedRows = new Set();
+  for (const product of [...manifest.products, ...(manifest.invalid_rows || [])]) {
+    const idMatches = currentRows.filter((item) => item.productId === product.product_id);
+    if (idMatches.length > 1 && !product.errors) {
+      throw new Error(`Cannot safely locate product ${product.product_id}: duplicate IDs in the current workbook. Correct the IDs and prepare a new draft.`);
+    }
+    let candidates = idMatches;
+    if (product.source_row_fingerprint) {
+      candidates = candidates.filter((item) => item.fingerprint === product.source_row_fingerprint);
+      if (!idMatches.length && product.source_product_id === "") {
+        candidates = currentRows.filter((item) => !item.productId && item.fingerprint === product.source_row_fingerprint);
+      }
+    }
+    // Legacy drafts have no source fingerprint. A unique existing ID is the
+    // only safe locator; never fall back to a historical worksheet row number.
+    if (candidates.length !== 1 || claimedRows.has(candidates[0]?.row)) {
+      throw new Error(`Cannot safely locate unchanged product ${product.product_id} in the current workbook. IDs or product rows changed or are ambiguous; prepare a new draft before syncing.`);
+    }
+    if (!product.source_row_fingerprint && !candidates[0].productId) {
+      throw new Error(`Legacy product ${product.product_id} has no source fingerprint or existing ID; prepare a new draft before syncing.`);
+    }
+    claimedRows.add(candidates[0].row);
+    resolved.set(product, candidates[0].row);
+  }
+  return resolved;
+}
+
+function contentQaStatus(rows) {
+  if (rows.some((row) => row.qa_status === "failed")) return "failed";
+  if (rows.length && rows.every((row) => row.status === "downloaded" && row.qa_status === "passed")) return "passed";
+  return "pending";
+}
+
 export async function syncWorkbook({ manifest, stateRows, nodeModules, verify = false, createInitialBackup = false }) {
   const input = manifest.input_workbook;
   await assertWorkbookUnlocked(input);
@@ -362,12 +423,12 @@ export async function syncWorkbook({ manifest, stateRows, nodeModules, verify = 
   const { FileBlob, SpreadsheetFile } = loadArtifactTool(nodeModules);
   const workbook = await SpreadsheetFile.importXlsx(await FileBlob.load(input));
   const productSheet = workbook.worksheets.getItem(manifest.product_sheet);
-  const used = productSheet.getUsedRange(true);
-  const values = used?.values || [];
-  const headerRow = manifest.header_row - 1;
+  const selected = findProductSheet({ worksheets: { items: [productSheet] } });
+  const { values, headerRow } = selected;
+  const resolvedRows = resolveProductRows(manifest, selected);
   const headers = [...(values[headerRow] || [])];
   const newHeaderCols = [];
-  let productIdCol = manifest.field_columns.product_id;
+  let productIdCol = selected.mapping.product_id;
   if (productIdCol === undefined) {
     productIdCol = headers.length;
     headers.push("product_id");
@@ -383,7 +444,8 @@ export async function syncWorkbook({ manifest, stateRows, nodeModules, verify = 
     }
     statusCols[header] = col;
   }
-  productSheet.getRangeByIndexes(headerRow, 0, 1, headers.length).values = [headers];
+  // Do not rewrite original header cells: they may contain formulas or styles.
+  for (const col of newHeaderCols) productSheet.getCell(headerRow, col).values = [[headers[col]]];
   const byProduct = new Map();
   for (const row of stateRows) {
     const list = byProduct.get(row.product_id) || [];
@@ -391,14 +453,16 @@ export async function syncWorkbook({ manifest, stateRows, nodeModules, verify = 
     byProduct.set(row.product_id, list);
   }
   for (const product of manifest.products) {
-    const rowIndex = product.workbook_row - 1;
+    const rowIndex = resolvedRows.get(product);
     const rows = byProduct.get(product.product_id) || [];
     const completed = rows.filter((row) => row.status === "downloaded").length;
-    productSheet.getCell(rowIndex, productIdCol).values = [[product.product_id]];
+    if (!text(values[rowIndex]?.[productIdCol])) productSheet.getCell(rowIndex, productIdCol).values = [[product.product_id]];
     const updates = {
       "AI视频批次": manifest.batch_id,
       "AI视频目标数": product.video_count,
       "AI视频已完成": completed,
+      "AI视频验收通过数": rows.filter((row) => row.status === "downloaded" && row.qa_status === "passed").length,
+      "AI视频内容验收状态": contentQaStatus(rows),
       "AI视频总体状态": productStatus(rows),
       "AI视频输出目录": path.join(manifest.batch_dir, sanitizeSegment(product.product_id)),
       "AI视频更新时间": nowIso(),
@@ -406,12 +470,14 @@ export async function syncWorkbook({ manifest, stateRows, nodeModules, verify = 
     for (const [header, value] of Object.entries(updates)) productSheet.getCell(rowIndex, statusCols[header]).values = [[value]];
   }
   for (const invalid of manifest.invalid_rows || []) {
-    const rowIndex = invalid.workbook_row - 1;
-    productSheet.getCell(rowIndex, productIdCol).values = [[invalid.product_id]];
+    const rowIndex = resolvedRows.get(invalid);
+    if (!text(values[rowIndex]?.[productIdCol])) productSheet.getCell(rowIndex, productIdCol).values = [[invalid.product_id]];
     const updates = {
       "AI视频批次": manifest.batch_id,
       "AI视频目标数": 0,
       "AI视频已完成": 0,
+      "AI视频验收通过数": 0,
+      "AI视频内容验收状态": "pending",
       "AI视频总体状态": `invalid: ${(invalid.errors || []).join("; ")}`,
       "AI视频输出目录": "",
       "AI视频更新时间": nowIso(),
@@ -428,6 +494,8 @@ export async function syncWorkbook({ manifest, stateRows, nodeModules, verify = 
     "AI视频总体状态": 150,
     "AI视频输出目录": 320,
     "AI视频更新时间": 175,
+    "AI视频验收通过数": 120,
+    "AI视频内容验收状态": 145,
   };
   for (const header of PRODUCT_STATUS_HEADERS) {
     const col = statusCols[header];
@@ -435,11 +503,11 @@ export async function syncWorkbook({ manifest, stateRows, nodeModules, verify = 
     column.format.columnWidthPx = statusWidths[header];
     column.format.wrapText = true;
   }
-  productSheet.getRangeByIndexes(headerRow + 1, statusCols["AI视频目标数"], productDataRows, 2).format = {
-    numberFormat: "0",
-    horizontalAlignment: "center",
-    verticalAlignment: "center",
-  };
+  for (const header of ["AI视频目标数", "AI视频已完成", "AI视频验收通过数"]) {
+    productSheet.getRangeByIndexes(headerRow + 1, statusCols[header], productDataRows, 1).format = {
+      numberFormat: "0", horizontalAlignment: "center", verticalAlignment: "center",
+    };
+  }
   productSheet.getRangeByIndexes(headerRow + 1, statusCols["AI视频总体状态"], productDataRows, 1).format = {
     horizontalAlignment: "center",
     verticalAlignment: "center",
@@ -457,11 +525,11 @@ export async function syncWorkbook({ manifest, stateRows, nodeModules, verify = 
   taskSheet.getRangeByIndexes(0, 0, 1, TASK_HEADERS.length).format = { fill: "#17324D", font: { bold: true, color: "#FFFFFF" }, wrapText: true };
   taskSheet.freezePanes.freezeRows(1);
   taskSheet.showGridLines = false;
-  const widths = [210, 150, 120, 160, 70, 260, 110, 520, 130, 110, 190, 320, 260, 190];
+  const widths = [210, 150, 120, 160, 70, 260, 110, 520, 130, 110, 190, 150, 320, 260, 190, 110, 320, 190];
   widths.forEach((width, col) => { taskSheet.getRangeByIndexes(0, col, taskValues.length, 1).format.columnWidthPx = width; });
   if (taskValues.length > 1) {
     taskSheet.getRangeByIndexes(1, 4, taskValues.length - 1, 1).format.numberFormat = "0";
-    taskSheet.getRangeByIndexes(1, 5, taskValues.length - 1, 9).format.wrapText = true;
+    taskSheet.getRangeByIndexes(1, 5, taskValues.length - 1, TASK_HEADERS.length - 5).format.wrapText = true;
   }
 
   const validationDir = path.join(manifest.batch_dir, "validation");
@@ -469,7 +537,7 @@ export async function syncWorkbook({ manifest, stateRows, nodeModules, verify = 
     await fs.mkdir(validationDir, { recursive: true });
     const productPreview = await workbook.render({ sheetName: manifest.product_sheet, autoCrop: "all", scale: 1, format: "png" });
     await fs.writeFile(path.join(validationDir, "product-sheet.png"), new Uint8Array(await productPreview.arrayBuffer()));
-    const taskPreview = await workbook.render({ sheetName: "AI视频任务", range: `A1:N${Math.min(taskValues.length, 25)}`, scale: 1, format: "png" });
+    const taskPreview = await workbook.render({ sheetName: "AI视频任务", range: `A1:R${Math.min(taskValues.length, 25)}`, scale: 1, format: "png" });
     await fs.writeFile(path.join(validationDir, "task-sheet.png"), new Uint8Array(await taskPreview.arrayBuffer()));
     const errors = await workbook.inspect({ kind: "match", searchTerm: "#REF!|#DIV/0!|#VALUE!|#NAME\\?|#N/A", options: { useRegex: true, maxResults: 100 }, summary: "formula error scan" });
     await fs.writeFile(path.join(validationDir, "formula-errors.ndjson"), errors.ndjson || "", "utf8");
