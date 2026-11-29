@@ -31,8 +31,8 @@ guide.getRange("A1:B12").values = [
   ["产品 ID", "可留空；首次准备批次时生成稳定 ROW-000001 类编号并回写。"],
   ["事实边界", "产品信息和卖点必须真实。Proof 不会自动发明数字、医疗、安全、比较或认证结论。"],
   ["审核", "准备阶段只生成提示词并回写。必须在聊天中整批批准后才调用收费视频接口。"],
-  ["密钥", "在工作流根目录 .env 保存 VINTED_API_KEY=sk-...；不要把 Key 粘贴到聊天中。"],
-  ["固定视频设置", "seedance2.5，30 秒，9:16，720p，camera_movement=auto；24fps 写入提示词。"],
+  ["密钥", "在 .env 填写 TOKTESK_API_KEY=sk-tt-...；最多 20 条并发，控制台需开放相应额度。"],
+  ["固定视频设置", "TokTesk cm-sd25-lw（Seedance 2.5），30 秒，9:16，720p，camera_movement=auto；24fps 写入提示词。"],
 ];
 guide.mergeCells("A1:B1");
 guide.getRange("A1:B1").format = { fill: "#17324D", font: { bold: true, color: "#FFFFFF", size: 16 }, rowHeightPx: 36 };
@@ -41,6 +41,8 @@ guide.getRange("A3:B12").format = { wrapText: true, verticalAlignment: "top" };
 guide.getRange("A1:A12").format.columnWidthPx = 190;
 guide.getRange("B1:B12").format.columnWidthPx = 620;
 guide.showGridLines = false;
+guide.getRange("B11:B12").format.autofitRows();
+workbook.recalculate();
 
 await fs.mkdir(path.dirname(output), { recursive: true });
 await (await SpreadsheetFile.exportXlsx(workbook)).save(output);

@@ -280,7 +280,7 @@ export async function buildDraft({ input, nodeModules, python, outputRoot }) {
     header_row: inspected.selected.headerRow + 1,
     field_columns: inspected.selected.mapping,
     batch_dir: path.resolve(inspected.batchDir),
-    settings: { model: "seedance2.5", duration: 30, ratio: "9:16", resolution: "720p", camera_movement: "auto", fps_prompt_only: 24 },
+    settings: { model: "cm-sd25-lw", duration: 30, ratio: "9:16", resolution: "720p", camera_movement: "auto", fps_prompt_only: 24 },
     products,
     invalid_rows: invalidRows,
     task_slots: taskSlots,

@@ -16,7 +16,7 @@ import { executeBatch } from "./workflow.mjs";
 // Only local mock HTTP and dedicated temporary files are used. The MP4 bytes
 // satisfy transport validation; this suite does not assert visual/content QA.
 const mp4 = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from("ftypisom"), Buffer.alloc(144, 3)]);
-const settings = { model: "seedance2.5", duration: 30, ratio: "9:16", resolution: "720p", camera_movement: "auto" };
+const settings = { model: "cm-sd25-lw", duration: 30, ratio: "9:16", resolution: "720p", camera_movement: "auto" };
 const { options: cliOptions } = parseArgs(["test", ...process.argv.slice(2)]);
 const nodeModules = path.resolve(String(cliOptions["node-modules"]));
 const tests = [];
@@ -51,7 +51,7 @@ function withState(manifest, fn) {
 }
 function row(manifest) { return withState(manifest, (db) => getTask(db, manifest.tasks[0].task_key)); }
 function elapsedBetweenExecutions(manifest) {
-  // Backdate test-only state; test_e2e.mjs covers the real 31-second wall clock.
+  // Backdate test-only state; test_e2e.mjs covers the real 2.1-second wall clock.
   withState(manifest, (db) => {
     const prior = new Date(Date.now() - 32_000).toISOString();
     db.prepare("UPDATE events SET created_at = ? WHERE event_type = 'submission_started'").run(prior);
@@ -155,7 +155,7 @@ async function run(item, { retryFailed = false, replacementApproval = true, over
   const oldExitCode = process.exitCode;
   process.stdout.write = (chunk) => { logs.push(String(chunk)); return true; };
   try {
-    const executeOptions = { "node-modules": nodeModules, "skip-key-check": true, "base-url": baseUrl, "poll-ms": 1, "max-retries": 0, "timeout-ms": 1000, "test-submission-interval-ms": 1, ...overrides };
+    const executeOptions = { concurrency: 1, "node-modules": nodeModules, "skip-key-check": true, "base-url": baseUrl, "poll-ms": 1, "max-retries": 0, "timeout-ms": 1000, "test-submission-interval-ms": 1, ...overrides };
     if (retryFailed && replacementApproval) executeOptions.approve = item.manifest.integrity_digest || item.manifest.approval_digest;
     await executeBatch(item.manifestFile, item.manifest, executeOptions, { retryFailed });
     return { result: JSON.parse(logs.join("").trim().split(/\r?\n/).at(-1)), logs: logs.join(""), exitCode: process.exitCode || 0 };
@@ -175,7 +175,7 @@ try {
     try {
       const url = new URL(request.url, "http://127.0.0.1");
       if (url.pathname === "/ready") { active.preflight += 1; return send(response, 200, { status: "ready" }); }
-      if (url.pathname === "/v1/catalog") return send(response, 200, { models: [{ id: "seedance2.5", durations: [30], resolutions: ["720p"] }], ratios: ["9:16"] });
+      if (url.pathname === "/v1/catalog") return send(response, 200, { models: [{ id: "cm-sd25-lw", durations: [30], resolutions: ["720p"] }], ratios: ["9:16"] });
       if (url.pathname === "/v1/balance") return active.balanceStatus === 200 ? send(response, 200, { balance: 100 }) : send(response, active.balanceStatus, { code: active.balanceStatus === 402 ? "insufficient_balance" : "invalid_api_key", message: "mock authorization blocker" });
       if (url.pathname === "/v1/files") { active.uploads += 1; await requestBody(request); return send(response, 201, { image_id: `image-${active.uploads}`, expires_at: "2099-01-01T00:00:00Z" }); }
       if (url.pathname === "/v1/videos" && request.method === "POST") {
@@ -218,7 +218,7 @@ try {
   await once(server, "listening");
   baseUrl = `http://127.0.0.1:${server.address().port}`;
 
-  await test("one-key-waits-for-full-lifecycle-before-next-task", async () => {
+  await test("explicit-concurrency-one-is-serial", async () => {
     const item = await expandFixture(await fixture("single-serial"), 3);
     active = freshServerState();
     active.pollDelayMs = 100;
@@ -252,7 +252,7 @@ try {
     const item = await expandFixture(await fixture("three-workers"), 3);
     active = freshServerState();
     active.pollDelayMs = 150;
-    const execution = await run(item, { overrides: { "test-key-count": 3 } });
+    const execution = await run(item, { overrides: { "test-key-count": 3, concurrency: 3 } });
     assert.equal(execution.result.stage, "completed");
     assert.equal(execution.result.parallel_generation, true);
     assert.deepEqual(execution.result.credentials, { configured: 3, available: 3, disabled: 0 });
@@ -267,7 +267,7 @@ try {
     const item = await expandFixture(await fixture("credential-isolation"), 2);
     active = freshServerState();
     active.rejectCreateAuth = "Bearer sk-test-only-1";
-    const execution = await run(item, { overrides: { "test-key-count": 2 } });
+    const execution = await run(item, { overrides: { "test-key-count": 2, concurrency: 2 } });
     assert.equal(execution.result.stage, "completed");
     assert.deepEqual(execution.result.credentials, { configured: 2, available: 1, disabled: 1 });
     assert.equal(active.posts.length, 3);
@@ -313,6 +313,31 @@ try {
     assert.equal(pinned.error_code, "credential_missing");
     assert.equal(active.posts.length, 0);
     assert.equal(active.preflight, 0);
+  });
+
+  await test("pending-job-reserves-one-slot-while-same-key-continues", async () => {
+    const item = await expandFixture(await fixture("one-pending-slot"), 3);
+    active = freshServerState();
+    active.createMode = "lose-response";
+    const execution = await run(item, { overrides: { concurrency: 2 } });
+    assert.equal(execution.result.max_concurrency, 2);
+    assert.deepEqual(execution.result.counts, { submission_unknown: 1, downloaded: 2 });
+    assert.equal(active.jobs.size, 3);
+    assert.equal(active.posts.length, 3);
+    const recovery = await run(item, { overrides: { concurrency: 2 } });
+    assert.equal(recovery.result.stage, "completed");
+    assert.equal(active.jobs.size, 3, "unknown acceptance must recover its original paid job");
+  });
+
+  await test("credential-rejection-requeues-other-unsent-concurrent-tasks", async () => {
+    const item = await expandFixture(await fixture("concurrent-key-rejection"), 3);
+    active = freshServerState();
+    active.rejectCreateAuth = "Bearer sk-test-only-1";
+    const execution = await run(item, { overrides: { concurrency: 3, "test-key-count": 2 } });
+    assert.equal(execution.result.stage, "completed");
+    assert.equal(active.posts.filter((post) => post.auth === "Bearer sk-test-only-1").length, 1);
+    const tasks = withState(item.manifest, (db) => listTasks(db, item.manifest.batch_id));
+    assert(tasks.every((task) => task.status === "downloaded" && task.credential_slot === "key-2"));
   });
 
   const uncertain = await fixture("uncertain", { localImage: true });

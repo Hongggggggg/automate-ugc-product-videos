@@ -32,7 +32,7 @@ function headersForRedirect(headers, source, destination, switchToGet) {
 }
 
 // Node's global fetch owns a process-wide Undici dispatcher. Constructing a
-// new VintedClient does not create a new connection pool. Isolation mode uses
+// new TokteskClient does not create a new connection pool. Isolation mode uses
 // native one-shot requests with agent:false so no HTTP/TLS socket can be
 // reused by the next request or the next video task.
 function requestWithoutPool(urlValue, { method = "GET", headers = {}, body, signal, tracker } = {}, redirectsLeft = 5) {
@@ -127,16 +127,18 @@ function errorFrom(response, payload, raw) {
     status,
     code: String(code),
     payload,
-    requestId: response.headers.get("x-request-id"),
+    requestId: response.headers.get("x-request-id") || body.error?.request_id || body.request_id,
     fatal: [401, 402, 403].includes(status),
   });
 }
 
-export class VintedClient {
-  constructor({ apiKey, baseUrl = "https://vinted.cam", pollMs = 4000, maxPollMs = 0, timeoutMs = 60_000, maxRetries = 5, isolateRequests = false } = {}) {
+export class TokteskClient {
+  constructor({ apiKey, baseUrl = "https://toktesk.com", model = "cm-sd25-lw", pollMs = 6000, maxPollMs = 0, timeoutMs = 60_000, maxRetries = 5, isolateRequests = false, requestGate = null } = {}) {
     this.apiKey = apiKey;
     this.baseUrl = baseUrl.replace(/\/$/, "");
     this.pollMs = pollMs;
+    this.model = model;
+    this.requestGate = requestGate;
     const numericMaxPollMs = Number(maxPollMs);
     this.maxPollMs = Number.isFinite(numericMaxPollMs) && numericMaxPollMs > 0 ? numericMaxPollMs : 0;
     this.timeoutMs = timeoutMs;
@@ -181,12 +183,13 @@ export class VintedClient {
     return new URL(value, `${this.baseUrl}/`).toString();
   }
 
-  async requestJson(endpoint, { method = "GET", body, headers = {}, auth = true, accepted = [200], retry = true } = {}) {
+  async requestJson(endpoint, { method = "GET", body, headers = {}, auth = true, accepted = [200], retry = true, beforeSend } = {}) {
     let lastError;
     const retryLimit = retry ? this.maxRetries : 0;
     const tracksSubmission = method.toUpperCase() === "POST" && new URL(this.url(endpoint)).pathname === "/v1/videos";
     let submissionUncertain = false;
     for (let attempt = 0; attempt <= retryLimit; attempt += 1) {
+      if (this.requestGate) await this.requestGate();
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), this.timeoutMs);
       let response;
@@ -199,6 +202,7 @@ export class VintedClient {
           ...(auth ? { authorization: `Bearer ${this.apiKey}` } : {}),
           ...headers,
         };
+        beforeSend?.();
         response = this.isolateRequests
           ? await requestWithoutPool(this.url(endpoint), { method, headers: requestHeaders, body: serializedBody, signal: controller.signal, tracker: this })
           : await fetch(this.url(endpoint), { method, headers: requestHeaders, body: serializedBody, signal: controller.signal });
@@ -246,15 +250,16 @@ export class VintedClient {
   }
 
   async preflightCatalog() {
-    await this.requestJson("/ready", { auth: false, accepted: [200] });
+    // /ready belongs to the legacy provider, not the TokTesk API.
+    if (this.model === "seedance2.5") await this.requestJson("/ready", { auth: false, accepted: [200] });
     const catalog = (await this.requestJson("/v1/catalog", { auth: false, accepted: [200] })).payload;
-    const model = Array.isArray(catalog?.models) ? catalog.models.find((entry) => entry?.id === "seedance2.5") : null;
+    const model = Array.isArray(catalog?.models) ? catalog.models.find((entry) => entry?.id === this.model) : null;
     const supports = (values, required) => Array.isArray(values) && values.some((value) => String(value) === String(required));
     // The live catalog places durations/resolutions on each model and shared ratios at the root.
     // If the model declares a narrower ratio list, that list takes precedence.
     const ratios = model?.ratios === undefined ? catalog?.ratios : model.ratios;
-    if (!model || !supports(model.durations, 30) || !supports(model.resolutions, "720p") || !supports(ratios, "9:16") || (catalog.camera_movement !== undefined && !supports(catalog.camera_movement, "auto"))) {
-      throw new ApiError("Catalog does not advertise seedance2.5 with 30 seconds, 9:16, 720p and auto camera movement", { code: "catalog_mismatch", fatal: true });
+    if (!model || !supports(model.durations, 30) || !supports(model.resolutions, "720p") || !supports(ratios, "9:16") || (model.maxImages !== undefined && Number(model.maxImages) < 9) || (catalog.camera_movement !== undefined && !supports(catalog.camera_movement, "auto"))) {
+      throw new ApiError(`Catalog does not advertise ${this.model} with 30 seconds, 9:16, 720p, 9 reference images and auto camera movement`, { code: "catalog_mismatch", fatal: true });
     }
     return catalog;
   }
@@ -262,7 +267,7 @@ export class VintedClient {
   async preflightCredential() {
     const balance = (await this.requestJson("/v1/balance", { accepted: [200] })).payload;
     const numeric = Number(balance?.balance ?? balance?.credits ?? balance?.data?.balance);
-    if (Number.isFinite(numeric) && numeric <= 0) throw new ApiError("Vinted balance is empty", { status: 402, code: "insufficient_balance", fatal: true });
+    if (Number.isFinite(numeric) && numeric <= 0) throw new ApiError("Video API balance is empty", { status: 402, code: "insufficient_balance", fatal: true });
     return balance;
   }
 
@@ -274,10 +279,13 @@ export class VintedClient {
     return { imageId, expiresAt: payload?.expires_at || payload?.data?.expires_at || null };
   }
 
-  async createVideoOnce(task, imageInputs) {
+  async createVideoOnce(task, imageInputs, { beforeSend } = {}) {
+    if (this.model !== "seedance2.5" && imageInputs.image_urls?.length) {
+      throw new ApiError("TokTesk requires uploaded image_ids; prepare local reference snapshots in a fresh batch", { status: 400, code: "unsupported_image_urls" });
+    }
     const body = {
       prompt: task.prompt_en,
-      model: "seedance2.5",
+      model: this.model,
       duration: 30,
       ratio: "9:16",
       resolution: "720p",
@@ -292,6 +300,7 @@ export class VintedClient {
       headers: { "Idempotency-Key": task.idempotency_key },
       accepted: [200, 201, 202, 409],
       retry: false,
+      beforeSend,
     });
     const { payload, response } = result;
     const id = payload?.id || payload?.job_id || payload?.data?.id || payload?.existing_id;
@@ -350,6 +359,9 @@ export class VintedClient {
     }
   }
 }
+
+// Compatibility for callers importing the old name. New defaults use TokTesk.
+export { TokteskClient as VintedClient };
 
 export function completedVideoUrl(payload) {
   return payload?.signed_url || payload?.download_url || payload?.video_url || payload?.url || payload?.data?.signed_url || payload?.data?.url || payload?.output?.signed_url || payload?.output?.url || payload?.result?.signed_url || null;

@@ -94,7 +94,7 @@ async function main() {
         if (failPreflight) return send(response, 503, { error: "mock preflight unavailable" });
         return send(response, 200, { ready: true });
       }
-      if (url.pathname === "/v1/catalog") return send(response, 200, { models: [{ id: "seedance2.5", durations: [30], ratios: ["9:16"], resolutions: ["720p"] }] });
+      if (url.pathname === "/v1/catalog") { calls.preflight += 1; if (failPreflight) return send(response, 503, { error: "mock preflight unavailable" }); return send(response, 200, { models: [{ id: "cm-sd25-lw", durations: [30], ratios: ["9:16"], resolutions: ["720p"] }] }); }
       if (url.pathname === "/v1/balance") return send(response, 200, { balance: 50 });
       if (url.pathname === "/v1/files" && request.method === "POST") {
         await requestBody(request);
@@ -118,7 +118,7 @@ async function main() {
         if (job === "job-resumed" && !allowResumedJobToComplete) return send(response, 200, { id: job, status: "running" });
         const observed = (calls.polls.get(job) || 0) + 1;
         calls.polls.set(job, observed);
-        if (job !== "job-resumed" && observed === 1) return send(response, 200, { id: job, status: "running" });
+        if (job !== "job-resumed" && (observed === 1 || calls.create < 2)) return send(response, 200, { id: job, status: "running" });
         if (job === "job-created-1") firstCreatedJobCompleted = true;
         return send(response, 200, job === "job-resumed" ? { id: job, status: "completed" } : { id: job, status: "completed", signed_url: `/media/${job}.mp4` });
       }
@@ -138,15 +138,16 @@ async function main() {
     assert.equal(firstRun.stage, "completed");
     assert.deepEqual(firstRun.counts, { downloaded: 2 });
     assert.deepEqual(firstRun.credentials, { configured: 1, available: 1, disabled: 0 });
-    assert.equal(firstRun.parallel_generation, false);
-    assert.equal(firstRun.submission_interval_ms, 31_000);
+    assert.equal(firstRun.parallel_generation, true);
+    assert.equal(firstRun.max_concurrency, 20);
+    assert.equal(firstRun.submission_interval_ms, 2_100);
     assert.equal(calls.preflight, 1);
     assert.equal(calls.create, 2);
     assert.equal(calls.upload, 2, "each fresh task must upload the same validated local reference again");
     assert.deepEqual(calls.bodies.map((body) => body.image_ids), [["image-1"], ["image-2"]], "fresh tasks must submit distinct newly uploaded image IDs");
-    assert.equal(secondCreatedAfterFirstDownload, true, "the second create must wait for the first job to complete and download");
+    assert.equal(secondCreatedAfterFirstDownload, false, "the second create must overlap the first job before its completion and download");
     const submissionIntervalMs = calls.createTimes[1] - calls.createTimes[0];
-    assert(submissionIntervalMs >= 31_000, `video submission starts must be at least 31 seconds apart (observed ${submissionIntervalMs} ms)`);
+    assert(submissionIntervalMs >= 2_100, `video submission starts must be at least 2.1 seconds apart (observed ${submissionIntervalMs} ms)`);
     assert.equal(calls.download, 2);
     assert.equal(calls.signedUrl, 0);
     const secondRun = lastJson((await cli(executeArgs)).stdout);
@@ -188,7 +189,7 @@ async function main() {
     assert.equal(thirdRun.stage, "completed");
     assert.equal(calls.create, 2, "a completed rerun must not create paid jobs");
     assert.equal(calls.download, 2, "a completed rerun must not redownload valid MP4s");
-    process.stdout.write(`${JSON.stringify({ ok: true, submission_interval_ms: submissionIntervalMs, tests: ["prepare-draft", "validate-all-prompts", "Chinese-prompt-contract", "whole-batch-integrity-digest", "single-key-full-lifecycle-serial", "GET-only-resume-skips-submission-preflight", "same-key-submissions-at-least-31-seconds-apart", "signed-url-endpoint", "exact-N-downloads", "rerun-no-new-charge", "rerun-no-redownload"] })}\n`);
+    process.stdout.write(`${JSON.stringify({ ok: true, submission_interval_ms: submissionIntervalMs, tests: ["prepare-draft", "validate-all-prompts", "Chinese-prompt-contract", "whole-batch-integrity-digest", "single-key-overlapping-video-lifecycles", "GET-only-resume-skips-submission-preflight", "same-key-submissions-at-least-2.1-seconds-apart", "signed-url-endpoint", "exact-N-downloads", "rerun-no-new-charge", "rerun-no-redownload"] })}\n`);
   } finally {
     if (server) {
       server.close();

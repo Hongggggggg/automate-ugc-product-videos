@@ -8,7 +8,7 @@ import path from "node:path";
 import { once } from "node:events";
 import { sha256 } from "./lib/common.mjs";
 import { checkReferenceImages } from "./lib/reference-images.mjs";
-import { VintedClient } from "./lib/api.mjs";
+import { TokteskClient } from "./lib/api.mjs";
 import { getTask, initializeTasks, listTasks, openState, updateTask } from "./lib/state.mjs";
 import { processTask, taskOutcome } from "./workflow.mjs";
 
@@ -69,7 +69,7 @@ try {
     res.writeHead(404); res.end();
   });
   server.listen(0, "127.0.0.1"); await once(server, "listening");
-  const client = new VintedClient({ apiKey: "sk-test-only", baseUrl: `http://127.0.0.1:${server.address().port}`, maxRetries: 0, pollMs: 1, isolateRequests: true });
+  const client = new TokteskClient({ apiKey: "sk-test-only", baseUrl: `http://127.0.0.1:${server.address().port}`, maxRetries: 0, pollMs: 1, isolateRequests: true });
   const tasks = ["a-image-rejected", "b-provider-failed", "c-success"].map((id, i) => ({
     task_key: id + "::V001", product_id: id, product_name: id, variant_no: 1, creative_signature: "test", claim_ids: ["C01"], prompt_en: "TEST ONLY",
     images: i === 0 ? [clear, face] : [clear], output_file: path.join(tmp, id + ".mp4")

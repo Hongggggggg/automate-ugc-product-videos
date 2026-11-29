@@ -1,5 +1,5 @@
 // TEST FIXTURES ONLY. These review records are synthetic, never production approvals.
-import { countEnglishWords, calculateSemanticTaskHash, PROMPT_CONTRACT_VERSION, REQUIRED_USER_TEMPLATE_ZH, REQUIRED_PRODUCTION_LOCK_ZH } from "./prompts.mjs";
+import { countEnglishWords, calculateSemanticTaskHash, PROMPT_CONTRACT_VERSION, REQUIRED_EXECUTION_PREFIX_ZH, REQUIRED_USER_TEMPLATE_ZH, REQUIRED_PRODUCTION_LOCK_ZH } from "./prompts.mjs";
 
 const PERSONAS = {
   renter: "26—30岁美国租客女性，刚搬入公寓，习惯把使用中的物品放在手边",
@@ -145,7 +145,7 @@ export function createPromptFixture(draft, slot, index = 0) {
     `创作者拿着产品重新稳定对镜，脸在最后一帧仍清楚可见。${CTAS[a.cta] || CTAS["low-pressure"]}。`,
   ];
   const labels = ["0—5秒（Hook）", "5—11秒（Pain）", "11—18秒（Solution）", "18—25秒（Proof）", "25—30秒（CTA）"];
-  const prompt = [REQUIRED_USER_TEMPLATE_ZH, `人物设定：${persona}`, `产品与场景：${productScene}`, "脚本结构与执行（Hook - Pain - Solution - Proof - CTA）：", ...labels.flatMap((label,i) => [label, [0,4].includes(i) ? "真人出镜：" : "创作者实操：", `镜头与动作：${actions[i]}`, `英文台词：“${parts[i]}”`]), REQUIRED_PRODUCTION_LOCK_ZH].join("\n");
+  const prompt = [REQUIRED_EXECUTION_PREFIX_ZH, REQUIRED_USER_TEMPLATE_ZH, `人物设定：${persona}`, `产品与场景：${productScene}`, "脚本结构与执行（Hook - Pain - Solution - Proof - CTA）：", ...labels.flatMap((label,i) => [label, [0,4].includes(i) ? "真人出镜：" : "创作者实操：", `镜头与动作：${actions[i]}`, `英文台词：“${parts[i]}”`]), REQUIRED_PRODUCTION_LOCK_ZH].join("\n");
   const evidence = {persona,room,hook:actions[0],demo:actions[2],proof:actions[3],cta:actions[4]};
   const creativePlan = Object.fromEntries(Object.keys(evidence).map((key) => [key,{assignment:a[key],evidence:evidence[key]}]));
   const claims = product.claims.map((claim) => claim.id);

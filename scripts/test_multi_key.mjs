@@ -4,7 +4,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { ApiError } from "./lib/api.mjs";
-import { credentialIdForBatch, errorMessage, requireVintedKeys } from "./lib/common.mjs";
+import { credentialIdForBatch, errorMessage, requireTokteskKeys } from "./lib/common.mjs";
 import {
   ensureCredentialCadence,
   ensureSubmissionCadence,
@@ -20,7 +20,7 @@ import { createSubmissionCoordinator, MIN_NEW_VIDEO_SUBMISSION_INTERVAL_MS } fro
 
 const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "ugc-multi-key-"));
 const inputs = { image_ids: [], image_urls: [] };
-const settings = { model: "seedance2.5", duration: 30, ratio: "9:16", resolution: "720p", camera_movement: "auto" };
+const settings = { model: "cm-sd25-lw", duration: 30, ratio: "9:16", resolution: "720p", camera_movement: "auto" };
 
 function manifestFor(stateFile, batchId, count) {
   return {
@@ -49,34 +49,34 @@ const makeWorker = (batchId, key, slot) => ({
 });
 
 try {
-  assert.equal(MIN_NEW_VIDEO_SUBMISSION_INTERVAL_MS, 31_000);
+  assert.equal(MIN_NEW_VIDEO_SUBMISSION_INTERVAL_MS, 2_100);
   const envFile = path.join(tmp, ".env");
 
-  await fs.writeFile(envFile, "VINTED_API_KEY=sk-primary-123\n", "utf8");
-  assert.deepEqual((await requireVintedKeys(envFile)).map(({ name, slot }) => ({ name, slot })), [
-    { name: "VINTED_API_KEY", slot: "key-1" },
+  await fs.writeFile(envFile, "TOKTESK_API_KEY=sk-primary-123\n", "utf8");
+  assert.deepEqual((await requireTokteskKeys(envFile)).map(({ name, slot }) => ({ name, slot })), [
+    { name: "TOKTESK_API_KEY", slot: "key-1" },
   ]);
   await fs.writeFile(envFile, [
-    "VINTED_API_KEY=sk-primary-123",
-    "VINTED_API_KEY_7=sk-seventh-789",
-    "VINTED_API_KEY_3=sk-third-456",
+    "TOKTESK_API_KEY=sk-primary-123",
+    "TOKTESK_API_KEY_10=sk-tenth-789",
+    "TOKTESK_API_KEY_3=sk-third-456",
     "",
   ].join("\n"), "utf8");
-  assert.deepEqual((await requireVintedKeys(envFile)).map(({ name, slot }) => ({ name, slot })), [
-    { name: "VINTED_API_KEY", slot: "key-1" },
-    { name: "VINTED_API_KEY_3", slot: "key-3" },
-    { name: "VINTED_API_KEY_7", slot: "key-7" },
+  assert.deepEqual((await requireTokteskKeys(envFile)).map(({ name, slot }) => ({ name, slot })), [
+    { name: "TOKTESK_API_KEY", slot: "key-1" },
+    { name: "TOKTESK_API_KEY_3", slot: "key-3" },
+    { name: "TOKTESK_API_KEY_10", slot: "key-10" },
   ]);
-  await fs.writeFile(envFile, "VINTED_API_KEY=sk-primary-123\nVINTED_API_KEY_2=sk-primary-123\n", "utf8");
-  await assert.rejects(() => requireVintedKeys(envFile), /Duplicate API key/);
-  await fs.writeFile(envFile, "VINTED_API_KEY=sk-primary-123\nVINTED_API_KEY_1=sk-second-456\n", "utf8");
-  await assert.rejects(() => requireVintedKeys(envFile), /Invalid numbered API key/);
-  await fs.writeFile(envFile, "VINTED_API_KEY=sk-replace-locally\n", "utf8");
-  await assert.rejects(() => requireVintedKeys(envFile), /placeholder/);
-  await fs.writeFile(envFile, "VINTED_API_KEY=invalid\n", "utf8");
-  await assert.rejects(() => requireVintedKeys(envFile), /malformed/);
+  await fs.writeFile(envFile, "TOKTESK_API_KEY=sk-primary-123\nTOKTESK_API_KEY_2=sk-primary-123\n", "utf8");
+  await assert.rejects(() => requireTokteskKeys(envFile), /Duplicate API key/);
+  await fs.writeFile(envFile, "TOKTESK_API_KEY=sk-primary-123\nTOKTESK_API_KEY_1=sk-second-456\n", "utf8");
+  await assert.rejects(() => requireTokteskKeys(envFile), /Invalid numbered API key/);
+  await fs.writeFile(envFile, "TOKTESK_API_KEY=sk-replace-locally\n", "utf8");
+  await assert.rejects(() => requireTokteskKeys(envFile), /placeholder/);
+  await fs.writeFile(envFile, "TOKTESK_API_KEY=invalid\n", "utf8");
+  await assert.rejects(() => requireTokteskKeys(envFile), /malformed/);
   await fs.writeFile(envFile, "SOMETHING_ELSE=value\n", "utf8");
-  await assert.rejects(() => requireVintedKeys(envFile), /VINTED_API_KEY is missing/);
+  await assert.rejects(() => requireTokteskKeys(envFile), /TOKTESK_API_KEY is missing/);
 
   const cadenceFile = path.join(tmp, "cadence.sqlite");
   const manifest = manifestFor(cadenceFile, "cadence-batch", 3);
@@ -115,7 +115,7 @@ try {
     nowFn: () => now,
   });
   await submit1(getTask(db, "task-3"), inputs, client);
-  assert.equal(starts[2].at - starts[0].at, 31_000, "same-key cadence must survive restart");
+  assert.equal(starts[2].at - starts[0].at, 2_100, "same-key cadence must survive restart");
   assert.equal(getCredentialCadence(db, worker1.credentialId).last_submission_started_at, new Date(starts[2].at).toISOString());
   db.close();
 
@@ -178,7 +178,7 @@ try {
       "single-and-numbered-key-config",
       "numeric-sort-and-gaps",
       "duplicate-placeholder-and-format-validation",
-      "per-key-31-second-cadence-across-restart",
+      "per-key-2.1-second-cadence-across-restart",
       "different-key-simultaneous-submit",
       "global-to-primary-cadence-migration",
       "429-isolated-per-key",

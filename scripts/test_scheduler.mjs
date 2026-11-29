@@ -15,6 +15,7 @@ const worker = (number) => ({ credentialId: `credential-${number}`, slot: `key-$
   const gates = [deferred(), deferred()];
   const started = [];
   const run = runCredentialWorkerPool([{ task_key: "1" }, { task_key: "2" }], [worker(1)], {
+    concurrency: 1,
     process: async (current, row) => {
       started.push({ worker: current.slot, row: row.task_key });
       await gates[Number(row.task_key) - 1].promise;
@@ -37,7 +38,8 @@ const worker = (number) => ({ credentialId: `credential-${number}`, slot: `key-$
     Array.from({ length: 4 }, (_, index) => ({ task_key: String(index + 1) })),
     [worker(1), worker(2), worker(3)],
     {
-      process: async (current, row) => {
+      concurrency: 3,
+    process: async (current, row) => {
         started.push({ worker: current.slot, row: row.task_key });
         await gates[Number(row.task_key) - 1].promise;
       },
@@ -65,6 +67,7 @@ const worker = (number) => ({ credentialId: `credential-${number}`, slot: `key-$
     { task_key: "pinned", credential_id: "credential-2" },
     { task_key: "fresh" },
   ], [worker(2), worker(1)], {
+    concurrency: 1,
     process: async (current, row) => started.push({ worker: current.slot, row: row.task_key }),
   });
   assert(started.some((entry) => entry.worker === "key-2" && entry.row === "pinned"));
@@ -75,6 +78,7 @@ const worker = (number) => ({ credentialId: `credential-${number}`, slot: `key-$
   const started = [];
   let first = true;
   await runCredentialWorkerPool([{ task_key: "retry" }, { task_key: "next" }], [worker(1)], {
+    concurrency: 1,
     process: async (current, row) => {
       started.push({ worker: current.slot, row: row.task_key });
       if (row.task_key === "retry" && first) {
@@ -95,6 +99,7 @@ const worker = (number) => ({ credentialId: `credential-${number}`, slot: `key-$
   const workers = [worker(1), worker(2)];
   const started = [];
   await runCredentialWorkerPool([{ task_key: "move" }], workers, {
+    concurrency: 1,
     process: async (current, row) => {
       started.push(current.slot);
       if (current.slot === "key-1") throw new Error("credential rejected");

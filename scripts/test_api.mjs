@@ -5,7 +5,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { once } from "node:events";
-import { ApiError, completedVideoUrl, downloadVideo, isValidMp4, VintedClient } from "./lib/api.mjs";
+import { ApiError, completedVideoUrl, downloadVideo, isValidMp4, TokteskClient } from "./lib/api.mjs";
 
 const mp4 = Buffer.concat([
   Buffer.from([0x00, 0x00, 0x00, 0x18]), Buffer.from("ftyp"), Buffer.from("isom"),
@@ -30,7 +30,7 @@ async function main() {
   const polls = new Map();
   const socketIds = new WeakMap();
   let nextSocketId = 0;
-  const liveCatalogShape = { models: [{ id: "seedance2.5", durations: [30], resolutions: ["720p"] }], ratios: ["9:16"], camera_movement: ["auto", "fixed"] };
+  const liveCatalogShape = { models: [{ id: "cm-sd25-lw", durations: [30], resolutions: ["720p"] }], ratios: ["9:16"], camera_movement: ["auto", "fixed"] };
   let catalog = liveCatalogShape;
   const protocolCalls = new Map();
   const server = http.createServer(async (request, response) => {
@@ -137,34 +137,34 @@ async function main() {
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "ugc-skill-api-"));
   try {
-    const client = new VintedClient({ apiKey: "sk-test", baseUrl, pollMs: 5, maxPollMs: 1000, timeoutMs: 1000, maxRetries: 2 });
+    const client = new TokteskClient({ apiKey: "sk-test", baseUrl, pollMs: 5, maxPollMs: 1000, timeoutMs: 1000, maxRetries: 2 });
     await client.preflight();
-    catalog = { models: [{ id: "seedance2.5", durations: [10], resolutions: ["480p"] }, { id: "other-model", durations: [30], resolutions: ["720p"], ratios: ["9:16"] }], ratios: ["9:16"] };
+    catalog = { models: [{ id: "cm-sd25-lw", durations: [10], resolutions: ["480p"] }, { id: "other-model", durations: [30], resolutions: ["720p"], ratios: ["9:16"] }], ratios: ["9:16"] };
     await assert.rejects(() => client.preflight(), (error) => error.code === "catalog_mismatch" && error.fatal);
     catalog = { ...liveCatalogShape, models: [{ ...liveCatalogShape.models[0], ratios: ["16:9"] }] };
     await assert.rejects(() => client.preflight(), (error) => error.code === "catalog_mismatch");
-    catalog = { ...liveCatalogShape, models: [{ id: "seedance2.5" }], durations: [30], resolutions: ["720p"] };
+    catalog = { ...liveCatalogShape, models: [{ id: "cm-sd25-lw" }], durations: [30], resolutions: ["720p"] };
     await assert.rejects(() => client.preflight(), (error) => error.code === "catalog_mismatch");
     catalog = liveCatalogShape;
     const uploadFile = path.join(tmp, "image.png");
     await fs.writeFile(uploadFile, Buffer.from("mock-image"));
     assert.equal((await client.uploadImage(uploadFile)).imageId, "img-1");
     assert.equal(calls.uploads, 1);
-    const isolatedClient = new VintedClient({ apiKey: "sk-test", baseUrl, isolateRequests: true });
+    const isolatedClient = new TokteskClient({ apiKey: "sk-test", baseUrl, isolateRequests: true });
     assert.equal((await isolatedClient.uploadImage(uploadFile)).imageId, "img-1");
     assert.equal((await isolatedClient.uploadImage(uploadFile)).imageId, "img-1");
     assert.deepEqual(calls.uploadConnections.slice(-2), ["close", "close"], "isolated requests must explicitly close the HTTP connection");
     assert.notEqual(calls.uploadSockets.at(-2), calls.uploadSockets.at(-1), "isolated requests must use different TCP sockets");
     await isolatedClient.close();
 
-    const lifecycleOne = new VintedClient({ apiKey: "sk-test", baseUrl, isolateRequests: true });
+    const lifecycleOne = new TokteskClient({ apiKey: "sk-test", baseUrl, isolateRequests: true });
     assert.equal((await lifecycleOne.uploadImage(uploadFile)).imageId, "img-1");
     const firstLifecycleSocket = calls.uploadSockets.at(-1);
     await lifecycleOne.close();
     assert(calls.socketEvents.includes(`close:${firstLifecycleSocket}`), "client.close must wait until its socket closes");
 
     const firstCloseIndex = calls.socketEvents.indexOf(`close:${firstLifecycleSocket}`);
-    const lifecycleTwo = new VintedClient({ apiKey: "sk-test", baseUrl, isolateRequests: true });
+    const lifecycleTwo = new TokteskClient({ apiKey: "sk-test", baseUrl, isolateRequests: true });
     assert.equal((await lifecycleTwo.uploadImage(uploadFile)).imageId, "img-1");
     const secondLifecycleSocket = calls.uploadSockets.at(-1);
     assert.notEqual(secondLifecycleSocket, firstLifecycleSocket, "a later lifecycle must establish a new TCP socket");
@@ -179,12 +179,12 @@ async function main() {
     const transient = await client.createVideo(transientTask, { image_ids: ["img-1"], image_urls: [] });
     assert.equal(transient.id, "job-transient");
     assert.deepEqual(calls.transient, ["stable-key", "stable-key"]);
-    assert.equal(calls.bodies[0].model, "seedance2.5");
+    assert.equal(calls.bodies[0].model, "cm-sd25-lw");
     assert.equal(calls.bodies[0].duration, 30);
     assert.equal(calls.bodies[0].ratio, "9:16");
     assert.equal(calls.bodies[0].resolution, "720p");
     assert.equal(calls.bodies[0].camera_movement, "auto");
-    const conflict = await client.createVideo({ prompt_en: "conflict", idempotency_key: "conflict-key" }, { image_ids: [], image_urls: ["https://example.test/a.png"] });
+    const conflict = await client.createVideo({ prompt_en: "conflict", idempotency_key: "conflict-key" }, { image_ids: ["img-1"], image_urls: [] });
     assert.equal(conflict.id, "job-existing");
     assert.equal(conflict.duplicate, true);
     await assert.rejects(
@@ -200,14 +200,14 @@ async function main() {
     );
     await client.createVideo({ prompt_en: "throttle", idempotency_key: "rate-key" }, { image_ids: [], image_urls: [] });
     assert.equal(client.rateLimited, true);
-    const noRetryClient = new VintedClient({ apiKey: "sk-test", baseUrl, maxRetries: 0 });
+    const noRetryClient = new TokteskClient({ apiKey: "sk-test", baseUrl, maxRetries: 0 });
     const before429 = Date.now();
     await assert.rejects(() => noRetryClient.createVideo({ prompt_en: "throttle-exhausted", idempotency_key: "same-logical-task" }, { image_ids: [], image_urls: [] }), (error) => error.status === 429);
     assert(noRetryClient.rateLimitUntil >= before429 + 120000, "final 429 must preserve cooldown for the next logical task");
     const completed = await client.pollVideo("job-ok");
     assert.equal(completedVideoUrl(completed), "/media/video.mp4");
     await assert.rejects(() => client.pollVideo("job-fail"), (error) => error instanceof ApiError && error.code === "generation_failed" && error.terminalJobFailure === true);
-    const protocolClient = new VintedClient({ apiKey: "sk-test", baseUrl, pollMs: 1, maxRetries: 1 });
+    const protocolClient = new TokteskClient({ apiKey: "sk-test", baseUrl, pollMs: 1, maxRetries: 1 });
     await assert.rejects(() => protocolClient.pollVideo("job-invalid-json"), (error) => error.code === "invalid_json_response" && error.terminalJobFailure === false);
     assert.equal(protocolCalls.get("job-invalid-json"), 2, "malformed success responses must stop after bounded retries");
     for (const id of ["job-unknown-status", "job-missing-status"]) {
@@ -215,9 +215,9 @@ async function main() {
       assert.equal(protocolCalls.get(id), 2, "unknown or missing states must not poll forever");
     }
     assert.equal((await protocolClient.pollVideo("job-recovered-status")).status, "succeeded", "a transient malformed status can recover without creating a job");
-    const unlimited = new VintedClient({ apiKey: "sk-test", baseUrl, pollMs: 1, timeoutMs: 1000, maxRetries: 0 });
+    const unlimited = new TokteskClient({ apiKey: "sk-test", baseUrl, pollMs: 1, timeoutMs: 1000, maxRetries: 0 });
     assert.equal(unlimited.maxPollMs, 0, "polling must have no task-level deadline by default");
-    const windowed = new VintedClient({ apiKey: "sk-test", baseUrl, pollMs: 5, maxPollMs: 15, timeoutMs: 1000, maxRetries: 0 });
+    const windowed = new TokteskClient({ apiKey: "sk-test", baseUrl, pollMs: 5, maxPollMs: 15, timeoutMs: 1000, maxRetries: 0 });
     await assert.rejects(
       () => windowed.pollVideo("job-long"),
       (error) => error instanceof ApiError && error.code === "poll_window_elapsed" && /remains submitted/.test(error.message),
@@ -276,7 +276,7 @@ async function main() {
       );
       assert.equal(protocolCalls.get(prompt), 2, "each explicit create call must send exactly one request");
     }
-    const zero = new VintedClient({ apiKey: "sk-zero", baseUrl, pollMs: 1, maxRetries: 0 });
+    const zero = new TokteskClient({ apiKey: "sk-zero", baseUrl, pollMs: 1, maxRetries: 0 });
     await assert.rejects(() => zero.preflight(), (error) => error instanceof ApiError && error.status === 402 && error.fatal);
     process.stdout.write(`${JSON.stringify({ ok: true, tests: ["catalog-and-balance-preflight", "local-image-upload", "isolated-one-shot-transport", "client-close-before-next-lifecycle", "fixed-seedance-request", "202", "poll-success", "poll-422-failure", "poll-unlimited-by-default", "finite-poll-window-is-resumable", "single-attempt-502", "409-existing-id-recovery", "409-without-id-single-attempt", "429-cooldown-single-attempt", "402-stop", "413-current-task-failure", "504-single-attempt", "relative-signed-url", "range-resume", "repeat-download-skip", "catalog-model-specific-capabilities", "catalog-model-ratio-overrides-global", "catalog-requires-model-duration-resolution", "provider-terminal-failure-outcome", "non-json-success-bounded", "missing-and-unknown-status-bounded", "malformed-status-recovery", "complete-part-416-recovery", "range-offset-consistency", "chunked-range-unknown-total", "inconsistent-416-preserves-part", "separate-5xx-and-422-attempts", "separate-409-and-422-attempts", "direct-413-is-not-submission-uncertain"] })}\n`);
   } finally {

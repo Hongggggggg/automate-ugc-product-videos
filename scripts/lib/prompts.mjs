@@ -1,11 +1,13 @@
 import { sha256, stableStringify } from "./common.mjs";
 
+export const REQUIRED_EXECUTION_PREFIX_ZH = "严格遵循提示词，直接执行，不要进行任何修改和自动关联；";
+
 export const REQUIRED_USER_TEMPLATE_ZH = [
   "生成一条 30 秒、9:16 竖屏、24fps 的真实美国 TikTok UGC 居家带货视频，整体呈现普通 iPhone 后置摄像头手持拍摄质感，轻微自然手持晃动，自动曝光偶尔变化，保留真实室内环境白噪音与生活感。不要影棚布光、电影级运镜、未来科技、电视购物或赛博朋克风格。",
   "全程使用自然美式英语真人口播，声音年轻、轻松、略带兴奋感，如同好友现场分享，拒绝播音腔与硬广感。确保准确唇形口型同步但不要夸张（Lip-sync）、自然换气停顿。眼神要自然，要适不能空洞，不能一直盯着一个地方看，要适当眨眼睛，不要字幕、贴纸、品牌水印、价格、购买小黄车按钮。严格避免脸部融化变形、衣服花纹闪烁变样、手指畸形、过度磨皮假面、无重力飘动及任何 AI 瑕疵。",
 ].join("\n");
 
-export const PROMPT_CONTRACT_VERSION = "2026-09-07-zh-reviewed-v4";
+export const PROMPT_CONTRACT_VERSION = "2026-09-11-zh-reviewed-v5";
 
 export const REQUIRED_PRODUCTION_LOCK_ZH = [
   "固定制作要求：生成规格为30秒、9:16竖屏、720p、24fps、真实美国TikTok UGC居家带货视频。使用普通iPhone后置摄像头由朋友手持跟拍，保留轻微自然晃动、偶尔自动曝光呼吸、真实室内环境白噪音与生活痕迹。禁止影棚布光、电影级运镜、未来科技、电视购物和赛博朋克风格。",
@@ -118,6 +120,7 @@ function containsEnglishInstructionProse(prompt, stageDialogues) {
   let instructions = String(prompt);
   for (const dialogue of stageDialogues) if (dialogue) instructions = instructions.replace(dialogue, "");
   instructions = instructions
+    .replace(REQUIRED_EXECUTION_PREFIX_ZH, "")
     .replace(REQUIRED_USER_TEMPLATE_ZH, "")
     .replace(REQUIRED_PRODUCTION_LOCK_ZH, "")
     .replace(SCRIPT_LABEL, "")
@@ -144,6 +147,7 @@ export function validatePromptBatch(draft, promptBatch) {
     const prompt = String(task.prompt_en || "");
     const dialogue = String(task.dialogue_en || "").trim();
     if (!prompt || prompt.length > 6000) errors.push({ task_key: key, message: "prompt_en must contain 1-6000 characters" });
+    if (!prompt.startsWith(`${REQUIRED_EXECUTION_PREFIX_ZH}\n`)) errors.push({ task_key: key, message: "提示词必须以精确的强制执行前缀开头，且前缀后紧接换行" });
     let previous = -1;
     for (const label of LABELS) {
       const index = prompt.indexOf(label);

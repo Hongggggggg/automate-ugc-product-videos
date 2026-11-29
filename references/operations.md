@@ -20,14 +20,14 @@ The successful prompt-validation report also carries the current prompt-contract
 - Legacy `blocked/poll_timeout` rows with a job ID: restore `running` and poll the existing job. Do not create a replacement.
 - When every unfinished task already has a job ID, skip catalog and balance preflight; those checks guard new submissions and must not prevent GET-only polling or download of jobs that were already paid for.
 - A timed-out or protocol-ambiguous create without a recoverable job ID: persist `submission_unknown`, the original idempotency key and exact uploaded-image inputs, and retry only that same request. A later execute may restore legacy failed/timeout rows to this state. Never reset its retry generation. Even a later 400/413/422 cannot prove that an earlier ambiguous attempt was not accepted; preserve the uncertain state and original key until the original job is resolved. If a legacy local-image request cannot be reconstructed, preserve state and recover the provider job ID; do not silently upload different image IDs under the old key.
-- Before every `POST /v1/videos` attempt, read the assigned credential's persisted cadence and wait until at least 31 seconds have elapsed since that key's preceding create-request start. Record the new start before sending it. This applies to first attempts and every 409-without-ID, 429, 5xx, timeout, and network retry across restarts; different keys have independent clocks.
-- Create one worker per valid API key. Each worker atomically claims from the shared FIFO queue and holds its key through image checking, upload, create, polling, download, MP4 validation, and explicit client/socket shutdown. Only then may that worker claim another task. Different workers may run concurrently, but one key never owns two unfinished lifecycles.
+- Before every TokTesk create attempt, wait for the assigned credential's persisted cooldown and at least 2.1 seconds since its preceding actual create-request start. Persist the reservation before sending, including retries; each key has its own shared coordinator. Pace all API calls below 300/minute per key. See [toktesk-api.md](toktesk-api.md).
+- Use a global task pool, default 20 and configurable with `--concurrency 1–20`. A single credential can run 20 lifecycles concurrently; additional credentials share that global cap. Prioritize pinned recovery, count all unresolved paid jobs against capacity, and fill each released slot immediately after client shutdown. Keep workbook writes serialized.
 - `downloaded` with a valid final file: skip.
 - `downloaded` with a missing or invalid file: restore `running` and redownload the existing job.
 - Definite provider `failed`: leave untouched during normal execute. Protocol, polling and download failures with a known job ID remain recoverable; only an explicit failed/canceled provider status permits a separately requested paid replacement via retry-failed.
 - Persist only a batch-scoped one-way credential identifier, a safe display slot, and per-credential cadence. Bind legacy submitted tasks without an identifier to the primary key and seed its cadence from the singleton record left by the single-key version. Leave fresh tasks unbound. Raw keys never enter durable state; status, events, issue JSON, and the workbook may expose only slots and configured/available/disabled counts.
 - A definite 401/402/403 disables only the affected key. A certainly rejected, unaccepted task clears its frozen image IDs and credential binding so another healthy worker can claim it; preserve known jobs and uncertain request bodies on the original key. Block all remaining fresh tasks only when every configured key is unavailable.
-- A definite 429 records `Retry-After`, keeps the same frozen image IDs and idempotency key, and keeps the task on its assigned worker. That worker remains occupied until both cooldown and its own 31-second cadence have elapsed; other workers continue. An ambiguous retry remains `submission_unknown` and reserves its key if recovery is exhausted.
+- A definite 429 records `Retry-After` for its credential, retains frozen image IDs and idempotency key, and retries through the shared create coordinator. Uncertain creates keep one concurrency slot when recovery is exhausted; other available slots and healthy credentials continue.
 - Before reporting completion, verify local output presence/header and recorded byte hash. Preserve a changed or invalid file under an unverified filename, then recover the original job. Invalidate QA whenever the video bytes change.
 
 ## Per-task failure reporting
@@ -44,13 +44,13 @@ Local reference-image issues use `failed` with `failure_kind=input_preflight` an
 
 ## Workbook synchronization
 
-Submit the validated batch through the per-key worker pool without a second user approval. A worker remains occupied until its task is downloaded and validated or explicitly fails, and until its task client confirms every socket is closed. Serialize workbook writes after each acceptance, task completion and successful finalization. Abrupt termination leaves SQLite authoritative for the next resume. Never require a workbook flush to recover a paid job. Reparse current worksheet coordinates and locate rows by unique product ID and saved source fingerprint; refuse ambiguous or edited identities instead of writing through old row numbers. Product status is:
+Submit the validated batch through the global pool (maximum 20 video lifecycles) without a second approval. Keep a separate client per task; share limits per credential. Release a slot after validated download or definite terminal failure plus socket shutdown. Unfinished jobs reserve one slot each. Serialize workbook writes after acceptance and settlement. SQLite stays authoritative after interruption. Reparse worksheet coordinates and locate rows by unique product ID and source fingerprint; reject ambiguous or edited identities. Product status is:
 
 - `ready` when validated tasks have not yet been submitted;
 - `in_progress` when any task is queued, submission_unknown, or running;
 - `completed` when every task is downloaded;
 - `completed_with_errors` when all tasks are terminal and at least one failed;
-- `blocked` when a required original credential is missing, all credentials are unavailable, or a global submission gate prevents progress. A slow accepted job remains `running` and reserves its key.
+- `blocked` when a required original credential is missing, all credentials are unavailable, or a global submission gate prevents progress. A slow accepted job remains `running` and reserves one concurrency slot.
 
 Never delete SQLite or partial downloads automatically. A later run must be able to resume from both.
 

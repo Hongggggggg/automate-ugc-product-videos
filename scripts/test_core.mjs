@@ -6,8 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { ensureVintedEnvFile, parseArgs, requireVintedKey, sha256 } from "./lib/common.mjs";
-import { countEnglishWords, PROMPT_CONTRACT_VERSION, REQUIRED_PRODUCTION_LOCK_ZH, REQUIRED_USER_TEMPLATE_ZH, validatePromptBatch } from "./lib/prompts.mjs";
+import { ensureTokteskEnvFile, parseArgs, requireTokteskKey, sha256 } from "./lib/common.mjs";
+import { countEnglishWords, PROMPT_CONTRACT_VERSION, REQUIRED_EXECUTION_PREFIX_ZH, REQUIRED_PRODUCTION_LOCK_ZH, REQUIRED_USER_TEMPLATE_ZH, validatePromptBatch } from "./lib/prompts.mjs";
 import { assertWorkbookUnlocked, buildDraft, loadArtifactTool, syncWorkbook } from "./lib/workbook.mjs";
 import { initializeTasks, listTasks, openState } from "./lib/state.mjs";
 import { createPromptFixture, createTestSemanticReview } from "./lib/test-fixtures.mjs";
@@ -21,9 +21,9 @@ async function main() {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "ugc-skill-core-"));
   try {
     const envFile = path.join(tmp, ".env");
-    assert.equal(await ensureVintedEnvFile(envFile), true);
-    assert.equal(await ensureVintedEnvFile(envFile), false);
-    await assert.rejects(() => requireVintedKey(envFile), /placeholder/);
+    assert.equal(await ensureTokteskEnvFile(envFile), true);
+    assert.equal(await ensureTokteskEnvFile(envFile), false);
+    await assert.rejects(() => requireTokteskKey(envFile), /placeholder/);
     const input = path.join(tmp, "products.xlsx");
     const localImage = path.join(tmp, "local-product.png");
     const { FileBlob, SpreadsheetFile, Workbook } = loadArtifactTool(nodeModules);
@@ -62,6 +62,13 @@ async function main() {
     const tasks = draft.task_slots.map((slot, index) => createPromptFixture(draft, slot, index));
     const promptBatch = { schema_version: "1.0", batch_id: draft.batch_id, tasks };
     assert.deepEqual(validatePromptBatch(draft, promptBatch), []);
+    assert(tasks.every((task) => task.prompt_en.startsWith(`${REQUIRED_EXECUTION_PREFIX_ZH}\n`)), "every generated prompt must start with the exact execution prefix");
+    const missingExecutionPrefixBatch = structuredClone(promptBatch);
+    missingExecutionPrefixBatch.tasks[0].prompt_en = missingExecutionPrefixBatch.tasks[0].prompt_en.replace(`${REQUIRED_EXECUTION_PREFIX_ZH}\n`, "");
+    assert(validatePromptBatch(draft, missingExecutionPrefixBatch).some((item) => /强制执行前缀/.test(item.message)));
+    const misplacedExecutionPrefixBatch = structuredClone(promptBatch);
+    misplacedExecutionPrefixBatch.tasks[0].prompt_en = misplacedExecutionPrefixBatch.tasks[0].prompt_en.replace(`${REQUIRED_EXECUTION_PREFIX_ZH}\n`, "") + `\n${REQUIRED_EXECUTION_PREFIX_ZH}`;
+    assert(validatePromptBatch(draft, misplacedExecutionPrefixBatch).some((item) => /强制执行前缀/.test(item.message)));
     const missingTemplateBatch = structuredClone(promptBatch);
     missingTemplateBatch.tasks[0].prompt_en = missingTemplateBatch.tasks[0].prompt_en.replace(REQUIRED_USER_TEMPLATE_ZH, "");
     assert(validatePromptBatch(draft, missingTemplateBatch).some((item) => /mandatory Chinese user template/.test(item.message)));
@@ -166,7 +173,7 @@ async function main() {
     await fs.writeFile(lock, "locked");
     await assert.rejects(() => assertWorkbookUnlocked(input), /appears open in Excel/);
     await fs.rm(lock);
-    process.stdout.write(`${JSON.stringify({ ok: true, tests: ["auto-create-env", "placeholder-key-stop", "aliases", "empty-id", "local-path", "json-image-list", "mixed-images", "duplicate-images", "nine-image-limit", "embedded-image-preservation", "invalid-row", "invalid-video-count", "fact-relevant-diversity", "chinese-fact-room-detection", "ten-prompt-diversity", "mandatory-Chinese-template", "Chinese-production-lock", "Chinese-only-prompt-instructions", "five-stage-UGC-anchors", "full-video-creator-visibility-lock", "middle-stage-visible-creator", "fact-gated-unbox", "fabric-pills-not-medicine", "prompt-contract-version", "prompt-validation-report", "sqlite-idempotency", "two-stage-cli-finalize", "repeat-finalize-recovery", "backup", "workbook-lock"], sha256: sha256(await fs.readFile(input)) })}\n`);
+    process.stdout.write(`${JSON.stringify({ ok: true, tests: ["auto-create-env", "placeholder-key-stop", "aliases", "empty-id", "local-path", "json-image-list", "mixed-images", "duplicate-images", "nine-image-limit", "embedded-image-preservation", "invalid-row", "invalid-video-count", "fact-relevant-diversity", "chinese-fact-room-detection", "ten-prompt-diversity", "mandatory-execution-prefix", "execution-prefix-first", "mandatory-Chinese-template", "Chinese-production-lock", "Chinese-only-prompt-instructions", "five-stage-UGC-anchors", "full-video-creator-visibility-lock", "middle-stage-visible-creator", "fact-gated-unbox", "fabric-pills-not-medicine", "prompt-contract-version", "prompt-validation-report", "sqlite-idempotency", "two-stage-cli-finalize", "repeat-finalize-recovery", "backup", "workbook-lock"], sha256: sha256(await fs.readFile(input)) })}\n`);
   } finally {
     await fs.rm(tmp, { recursive: true, force: true });
   }

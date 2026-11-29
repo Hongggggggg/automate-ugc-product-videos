@@ -3,15 +3,15 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { inspectVideo, validateContentReview } from "./lib/qa.mjs";
-import { credentialIdForBatch, parseArgs, printJson, readJson, requireOption, requireVintedKeys, writeJsonAtomic, errorMessage, nowIso, sanitizeSegment, sha256, sleep, stableStringify } from "./lib/common.mjs";
+import { credentialIdForBatch, parseArgs, printJson, readJson, requireOption, requireTokteskKeys, requireVintedKeys, writeJsonAtomic, errorMessage, nowIso, sanitizeSegment, sha256, sleep, stableStringify } from "./lib/common.mjs";
 import { assertWorkbookUnlocked, buildDraft, createBackup, syncWorkbook } from "./lib/workbook.mjs";
 import { calculateBatchIntegrityDigest, calculateSemanticReviewHash, PROMPT_CONTRACT_VERSION, validatePromptBatch, validateSemanticReview } from "./lib/prompts.mjs";
 import { acquireStateLock, recoverInterruptedTasks, qaCounts, addEvent, ensureCredentialCadence, ensureSubmissionCadence, getCredentialCadence, getTask, getUpload, initializeTasks, listTasks, openState, recordCredentialCadence, resetFailedTasks, saveUpload, statusCounts, updateTask } from "./lib/state.mjs";
-import { ApiError, completedVideoUrl, downloadVideo, isValidMp4, sourceHash, VintedClient } from "./lib/api.mjs";
-import { runCredentialWorkerPool } from "./lib/scheduler.mjs";
+import { ApiError, completedVideoUrl, downloadVideo, isValidMp4, sourceHash, TokteskClient } from "./lib/api.mjs";
+import { createRequestPacer, runCredentialWorkerPool, videoConcurrency } from "./lib/scheduler.mjs";
 import { checkReferenceImages, referenceImageIssues } from "./lib/reference-images.mjs";
 
-export const MIN_NEW_VIDEO_SUBMISSION_INTERVAL_MS = 31_000;
+export const MIN_NEW_VIDEO_SUBMISSION_INTERVAL_MS = 2_100;
 
 function retryableCreateError(error) {
   return error?.status === 409
@@ -28,6 +28,14 @@ export function createSubmissionCoordinator(db, worker, stopReason = () => null,
   let queue = Promise.resolve();
   let fatalError = null;
   const rateLimitRetries = new Map();
+  const checkStopped = () => {
+    const error = fatalError || stopReason();
+    if (error) {
+      // This queued task has not sent a request. Do not inherit another task's
+      // uncertain acceptance history from the shared credential error.
+      throw new ApiError(errorMessage(error), { status: error.status, code: error.code, fatal: error.fatal, requestId: error.requestId });
+    }
+  };
 
   const waitForWindow = async (submissionClient) => {
     while (true) {
@@ -43,17 +51,17 @@ export function createSubmissionCoordinator(db, worker, stopReason = () => null,
       ) - nowFn();
       if (remaining <= 0) return;
       await sleepFn(remaining);
-      if (fatalError || stopReason()) throw fatalError || stopReason();
+      checkStopped();
     }
   };
 
   return (task, inputs, submissionClient) => {
     const scheduled = queue.then(async () => {
-      if (fatalError || stopReason()) throw fatalError || stopReason();
+      checkStopped();
       let submissionUncertain = task.status === "submission_unknown";
       for (let attempt = 0; attempt <= submissionClient.maxRetries; attempt += 1) {
         await waitForWindow(submissionClient);
-        if (fatalError || stopReason()) throw fatalError || stopReason();
+        checkStopped();
         const current = getTask(db, task.task_key);
         const queuedTask = updateTask(db, task.task_key, {
           status: "queued",
@@ -64,7 +72,9 @@ export function createSubmissionCoordinator(db, worker, stopReason = () => null,
         recordCredentialCadence(db, worker.credentialId, "last_submission_started_at", new Date(nowFn()).toISOString());
         addEvent(db, task.task_key, "credential_submission_started", { api_key_slot: worker.slot });
         try {
-          const created = await submissionClient.createVideoOnce(queuedTask, inputs);
+          const created = await submissionClient.createVideoOnce(queuedTask, inputs, {
+            beforeSend: () => recordCredentialCadence(db, worker.credentialId, "last_submission_started_at", new Date(nowFn()).toISOString()),
+          });
           rateLimitRetries.delete(task.task_key);
           return { task: queuedTask, created };
         } catch (error) {
@@ -103,9 +113,9 @@ function help() {
   return `Usage:
   workflow.mjs prepare --input products.xlsx --node-modules PATH --python PATH [--prompts prompts.json] [--image-review image-review.json] [--env-file .env]
   workflow.mjs validate-prompts --draft batch.draft.json --prompts prompts.json [--review prompt-review.json]
-  workflow.mjs execute --manifest batch.manifest.json --node-modules PATH [--env-file .env]
-    Concurrency equals the number of configured VINTED_API_KEY slots.
-    Each Key runs one full task at a time; its POST /v1/videos attempts stay at least 31 seconds apart.
+  workflow.mjs execute --manifest batch.manifest.json --node-modules PATH [--env-file .env] [--concurrency 20]
+    TokTesk: 1-20 concurrent video lifecycles in total, default 20, including with one Key.
+    Each Key's POST /v1/videos starts stay at least 2.1 seconds apart; polling/download overlap.
   workflow.mjs qa --manifest batch.manifest.json --node-modules PATH --ffprobe PATH --ffmpeg PATH [--review content-review.json]
   workflow.mjs status --manifest batch.manifest.json --node-modules PATH
   workflow.mjs retry-failed --manifest batch.manifest.json --approve INTEGRITY_DIGEST --node-modules PATH [--env-file .env]
@@ -129,23 +139,23 @@ function openLockedState(file) {
 }
 
 function assertFixedSettings(settings) {
-  const fixed = { model: "seedance2.5", duration: 30, ratio: "9:16", resolution: "720p", camera_movement: "auto", fps_prompt_only: 24 };
+  const fixed = { model: "cm-sd25-lw", duration: 30, ratio: "9:16", resolution: "720p", camera_movement: "auto", fps_prompt_only: 24 };
   for (const [name, value] of Object.entries(fixed)) {
     if ((settings?.[name] ?? (name === "fps_prompt_only" ? 24 : undefined)) !== value) throw new Error(`Unsupported generation setting ${name}; expected ${value}`);
   }
 }
 
-async function ensureKeys(options) {
+async function ensureKeys(options, legacy = false) {
   if (options["skip-key-check"]) {
     const requestedCount = Number(options["test-key-count"] ?? 1);
     if (!Number.isInteger(requestedCount) || requestedCount < 1) throw new Error("Invalid test API key count");
     return Array.from({ length: requestedCount }, (_, index) => ({
-      name: index === 0 ? "VINTED_API_KEY" : `VINTED_API_KEY_${index + 1}`,
+      name: index === 0 ? "TOKTESK_API_KEY" : `TOKTESK_API_KEY_${index + 1}`,
       slot: `key-${index + 1}`,
       key: `sk-test-only-${index + 1}`,
     }));
   }
-  return requireVintedKeys(envPath(options));
+  return legacy ? requireVintedKeys(envPath(options)) : requireTokteskKeys(envPath(options));
 }
 
 async function savePromptFiles(manifest) {
@@ -436,6 +446,7 @@ export async function processTask(db, client, taskKey, submitNewVideo = null, { 
     return { task_key: taskKey, status: "downloaded", file: task.output_file, qa_status: resetQa ? "pending" : task.qa_status };
   } catch (error) {
     const apiError = error instanceof ApiError ? error : new ApiError(errorMessage(error), { code: "local_error" });
+    apiError.submissionUncertain ||= wasSubmissionUnknown;
     if (apiError.retryQueued) {
       updateTask(db, taskKey, {
         status: "queued",
@@ -522,17 +533,22 @@ async function resetContentFailedTasks(db, batchId) {
 export async function executeBatch(manifestPath, manifest, options, { retryFailed = false, retryContentFailed = false } = {}) {
   await assertBatchIntegrity(manifest, options, { requirePromptReview: false });
   const nodeModules = requireOption(options, "node-modules");
-  const configuredKeys = await ensureKeys(options);
+  // Legacy jobs must stay on their original provider, images and credentials.
+  // Fresh production batches use TokTesk and its actual catalog model ID.
+  const legacy = manifest.settings.model === "seedance2.5";
+  const configuredKeys = await ensureKeys(options, legacy);
+  const concurrency = videoConcurrency(options.concurrency ?? (legacy ? 1 : 20));
   if (options["skip-key-check"] && !localMock(options)) throw new Error("--skip-key-check execution is restricted to an explicit loopback mock endpoint");
-  let submissionIntervalMs = MIN_NEW_VIDEO_SUBMISSION_INTERVAL_MS;
+  let submissionIntervalMs = legacy ? 31_000 : MIN_NEW_VIDEO_SUBMISSION_INTERVAL_MS;
   if (options["test-submission-interval-ms"] !== undefined) {
     if (!localMock(options)) throw new Error("--test-submission-interval-ms is restricted to an explicit loopback mock endpoint");
     submissionIntervalMs = Number(options["test-submission-interval-ms"]);
     if (!Number.isInteger(submissionIntervalMs) || submissionIntervalMs < 0) throw new Error("Invalid test submission interval");
   }
   const clientOptions = {
-    baseUrl: typeof options["base-url"] === "string" ? options["base-url"] : undefined,
-    pollMs: Number(options["poll-ms"] ?? 4000),
+    baseUrl: typeof options["base-url"] === "string" ? options["base-url"] : (legacy ? "https://vinted.cam" : "https://toktesk.com"),
+    model: manifest.settings.model,
+    pollMs: localMock(options) ? Number(options["poll-ms"] ?? 6000) : Math.max(5000, Number(options["poll-ms"] ?? 6000)),
     maxPollMs: Number(options["max-poll-ms"] ?? 0),
     timeoutMs: Number(options["timeout-ms"] ?? 60000),
     maxRetries: Number(options["max-retries"] ?? 5),
@@ -542,7 +558,8 @@ export async function executeBatch(manifestPath, manifest, options, { retryFaile
     credentialId: credentialIdForBatch(manifest.batch_id, credential.key),
     disabled: false,
     acceptsFresh: true,
-    reserved: false,
+    reservedCount: 0,
+    requestGate: createRequestPacer(localMock(options) ? 0 : 210),
     error: null,
     rateLimited: false,
     rateLimitUntil: 0,
@@ -560,7 +577,8 @@ export async function executeBatch(manifestPath, manifest, options, { retryFaile
     batch_id: manifest.batch_id,
     counts: statusCounts(listTasks(db, manifest.batch_id)),
     credentials: credentialSummary(),
-    submission_interval_ms: MIN_NEW_VIDEO_SUBMISSION_INTERVAL_MS,
+    max_concurrency: concurrency,
+    submission_interval_ms: submissionIntervalMs,
   }), 30000);
   heartbeat.unref();
 
@@ -568,7 +586,7 @@ export async function executeBatch(manifestPath, manifest, options, { retryFaile
     if (client && typeof client.close === "function") await client.close();
   };
   const useClient = async (worker, operation) => {
-    const client = new VintedClient({ ...clientOptions, apiKey: worker.key, isolateRequests: true });
+    const client = new TokteskClient({ ...clientOptions, apiKey: worker.key, isolateRequests: true, requestGate: worker.requestGate });
     try {
       return await operation(client);
     } finally {
@@ -679,7 +697,7 @@ export async function executeBatch(manifestPath, manifest, options, { retryFaile
     }
 
     for (const worker of workers) {
-      worker.submitNewVideo = createSubmissionCoordinator(db, worker, () => null, { intervalMs: submissionIntervalMs });
+      worker.submitNewVideo = createSubmissionCoordinator(db, worker, () => worker.disabled ? worker.error : null, { intervalMs: submissionIntervalMs });
     }
 
     let syncTail = Promise.resolve();
@@ -700,10 +718,12 @@ export async function executeBatch(manifestPath, manifest, options, { retryFaile
     try {
       addEvent(db, null, "credential_worker_pool_started", {
         configured_keys: workers.length,
-        submission_interval_ms: MIN_NEW_VIDEO_SUBMISSION_INTERVAL_MS,
+        max_concurrency: concurrency,
+        submission_interval_ms: submissionIntervalMs,
       });
       const pipelineResult = await runCredentialWorkerPool(actionable, workers, {
-        canClaim: (worker, row) => Boolean(row) && !globalFatal && worker.acceptsFresh && !worker.disabled && !worker.reserved,
+        concurrency,
+        canClaim: (worker, row) => Boolean(row) && !globalFatal && worker.acceptsFresh && !worker.disabled,
         process: async (worker, row) => {
           let current = getTask(db, row.task_key);
           if (!current.credential_id) {
@@ -714,7 +734,7 @@ export async function executeBatch(manifestPath, manifest, options, { retryFaile
           } else if (current.credential_id !== worker.credentialId) {
             throw new Error(`Task ${row.task_key} was claimed by the wrong credential worker`);
           }
-          const taskClient = new VintedClient({ ...clientOptions, apiKey: worker.key, isolateRequests: true });
+          const taskClient = new TokteskClient({ ...clientOptions, apiKey: worker.key, isolateRequests: true, requestGate: worker.requestGate });
           try {
             return await processTask(db, taskClient, row.task_key, worker.submitNewVideo, {
               referenceImageReview: manifest.reference_image_review,
@@ -764,7 +784,7 @@ export async function executeBatch(manifestPath, manifest, options, { retryFaile
             worker.acceptsFresh = false;
             directive.disableWorker = true;
             directive.handledError = true;
-            const safeToReassign = !settled.job_id && !reason.submissionUncertain;
+            const safeToReassign = !settled.job_id && !reason.submissionUncertain && settled.status !== "submission_unknown";
             if (safeToReassign) {
               settled = updateTask(db, row.task_key, {
                 status: "ready",
@@ -789,7 +809,7 @@ export async function executeBatch(manifestPath, manifest, options, { retryFaile
             directive.reserveWorker = true;
             directive.handledError = true;
           }
-          if (!directive.requeueSameWorker && !directive.requeueFresh && !directive.disableWorker
+          if (!directive.requeueSameWorker && !directive.requeueFresh
             && ["queued", "submission_unknown", "running", "blocked"].includes(settled.status)) {
             directive.reserveWorker = true;
           }
@@ -815,8 +835,10 @@ export async function executeBatch(manifestPath, manifest, options, { retryFaile
           blocker = new ApiError("The API key originally assigned to this submitted task is not configured", { code: "credential_missing", fatal: true });
         } else if (assigned?.disabled) {
           blocker = assigned.error || new ApiError("The assigned API key is unavailable", { code: "credential_unavailable", fatal: true });
-        } else if (assigned?.reserved) {
-          blocker = new ApiError("The assigned API key is reserved by an unfinished task", { code: "credential_reserved", fatal: true });
+        } else if (!globalFatal && workers.some((worker) => worker.acceptsFresh && !worker.disabled)) {
+          // Pending/unknown jobs keep their slots. Leave unclaimed tasks in
+          // their resumable state instead of blocking the entire credential.
+          continue;
         } else {
           blocker = globalFatal || new ApiError("No healthy API key worker is available", { code: "credential_unavailable", fatal: true });
         }
@@ -857,8 +879,9 @@ export async function executeBatch(manifestPath, manifest, options, { retryFaile
       qa_complete: manifest.qa_complete,
       output_directory: manifest.batch_dir,
       credentials,
-      parallel_generation: workers.length > 1,
-      submission_interval_ms: MIN_NEW_VIDEO_SUBMISSION_INTERVAL_MS,
+      parallel_generation: concurrency > 1,
+      max_concurrency: concurrency,
+      submission_interval_ms: submissionIntervalMs,
       rate_limited: workers.some((worker) => worker.rateLimited),
       fatal_error: globalFatal ? errorMessage(globalFatal) : null,
     });

@@ -96,7 +96,7 @@ export async function parseEnvFile(file) {
     text = await fs.readFile(file, "utf8");
   } catch (error) {
     if (error.code === "ENOENT") {
-      throw new Error(`Missing .env file at ${file}. Save VINTED_API_KEY=sk-... locally; do not paste the key into chat.`);
+      throw new Error(`Missing .env file at ${file}. Save TOKTESK_API_KEY=sk-tt-... locally; do not paste the key into chat.`);
     }
     throw error;
   }
@@ -113,7 +113,7 @@ export async function parseEnvFile(file) {
   return values;
 }
 
-export async function ensureVintedEnvFile(file) {
+async function ensureProviderEnvFile(file, prefix) {
   try {
     await fs.access(file);
     return false;
@@ -122,8 +122,8 @@ export async function ensureVintedEnvFile(file) {
   }
   await fs.mkdir(path.dirname(file), { recursive: true });
   const template = [
-    "# Save the Vinted API key locally. Never paste it into chat or commit this file.",
-    "VINTED_API_KEY=sk-replace-locally",
+    "# Save the API key locally. Never paste it into chat or commit this file.",
+    `${prefix}_API_KEY=sk-replace-locally`,
     "",
   ].join("\n");
   try {
@@ -135,39 +135,48 @@ export async function ensureVintedEnvFile(file) {
   }
 }
 
-export async function requireVintedKeys(envFile) {
-  const created = await ensureVintedEnvFile(envFile);
+export async function ensureVintedEnvFile(file) { return ensureProviderEnvFile(file, "VINTED"); }
+export async function ensureTokteskEnvFile(file) { return ensureProviderEnvFile(file, "TOKTESK"); }
+
+async function requireProviderKeys(envFile, prefix) {
+  const primary = `${prefix}_API_KEY`;
+  const numbered = new RegExp(`^${primary}_([2-9]|[1-9]\\d+)$`);
+  const created = await ensureProviderEnvFile(envFile, prefix);
   if (created) {
-    throw new Error(`Created .env template at ${envFile}. Save VINTED_API_KEY there locally, then retry; do not paste the key into chat.`);
+    throw new Error(`Created .env template at ${envFile}. Save ${primary} there locally, then retry; do not paste the key into chat.`);
   }
   const values = await parseEnvFile(envFile);
-  if (!Object.prototype.hasOwnProperty.call(values, "VINTED_API_KEY")) {
-    throw new Error(`VINTED_API_KEY is missing in ${envFile}. Save the real key locally; do not paste the key into chat.`);
+  if (!Object.prototype.hasOwnProperty.call(values, primary)) {
+    throw new Error(`${primary} is missing in ${envFile}. Save the real key locally; do not paste the key into chat.`);
   }
-  const invalidNames = Object.keys(values).filter((name) => name.startsWith("VINTED_API_KEY_") && !/^VINTED_API_KEY_[2-9]\d*$/.test(name));
-  if (invalidNames.length) throw new Error(`Invalid numbered API key variables in ${envFile}: ${invalidNames.join(", ")}. Use VINTED_API_KEY_2, VINTED_API_KEY_3, and so on.`);
+  const invalidNames = Object.keys(values).filter((name) => name.startsWith(`${primary}_`) && !numbered.test(name));
+  if (invalidNames.length) throw new Error(`Invalid numbered API key variables in ${envFile}: ${invalidNames.join(", ")}. Use ${primary}_2, ${primary}_3, and so on.`);
   const entries = [
-    { name: "VINTED_API_KEY", number: 1 },
+    { name: primary, number: 1 },
     ...Object.keys(values)
-      .map((name) => ({ name, match: name.match(/^VINTED_API_KEY_([2-9]\d*)$/) }))
+      .map((name) => ({ name, match: name.match(numbered) }))
       .filter((entry) => entry.match)
       .map((entry) => ({ name: entry.name, number: Number(entry.match[1]) }))
       .sort((left, right) => left.number - right.number),
   ].map(({ name, number }) => ({
     name,
     slot: `key-${number}`,
-    key: validateVintedKey(name, values[name], envFile),
+    key: validateApiKey(name, values[name], envFile),
   }));
   const duplicate = entries.find((entry, index) => entries.findIndex((candidate) => candidate.key === entry.key) !== index);
   if (duplicate) throw new Error(`Duplicate API key value detected at ${duplicate.name} in ${envFile}. Every configured slot must use a different key.`);
   return entries;
 }
 
+export async function requireTokteskKeys(envFile) { return requireProviderKeys(envFile, "TOKTESK"); }
+export async function requireTokteskKey(envFile) { return (await requireTokteskKeys(envFile))[0].key; }
+export async function requireVintedKeys(envFile) { return requireProviderKeys(envFile, "VINTED"); }
+
 export async function requireVintedKey(envFile) {
   return (await requireVintedKeys(envFile))[0].key;
 }
 
-function validateVintedKey(name, key, envFile) {
+function validateApiKey(name, key, envFile) {
   const value = String(key ?? "").trim();
   const placeholder = /replace|example|your[-_ ]?key|changeme|xxx/i.test(value);
   if (!/^sk-[A-Za-z0-9._-]{3,}$/.test(value) || placeholder) {

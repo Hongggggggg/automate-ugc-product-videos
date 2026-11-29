@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
-import { calculateBatchIntegrityDigest, calculateSemanticTaskHash, calculateSemanticReviewHash, REQUIRED_PRODUCTION_LOCK_ZH, validatePromptBatch, validateSemanticReview } from "./lib/prompts.mjs";
+import { calculateBatchIntegrityDigest, calculateSemanticTaskHash, calculateSemanticReviewHash, REQUIRED_EXECUTION_PREFIX_ZH, REQUIRED_PRODUCTION_LOCK_ZH, validatePromptBatch, validateSemanticReview } from "./lib/prompts.mjs";
 import { createPromptFixture, createTestSemanticReview } from "./lib/test-fixtures.mjs";
 
 const slots = [
@@ -17,6 +17,11 @@ function mutate(fn) {const changed=structuredClone(batch);fn(changed.tasks[0],ch
 function hasError(changed, pattern) {assert(validatePromptBatch(draft,changed).some((error)=>pattern.test(error.message)));}
 
 test("natural-diverse-fixtures",()=>assert.deepEqual(validatePromptBatch(draft,batch),[]));
+test("execution-prefix-is-exact-and-first",()=>{
+  assert(batch.tasks.every(task=>task.prompt_en.startsWith(`${REQUIRED_EXECUTION_PREFIX_ZH}\n`)));
+  hasError(mutate(task=>{task.prompt_en=task.prompt_en.replace(`${REQUIRED_EXECUTION_PREFIX_ZH}\n`,"");}),/强制执行前缀/);
+  hasError(mutate(task=>{task.prompt_en=task.prompt_en.replace(`${REQUIRED_EXECUTION_PREFIX_ZH}\n`,"")+`\n${REQUIRED_EXECUTION_PREFIX_ZH}`;}),/强制执行前缀/);
+});
 test("damaged-home-instructions-rejected",()=>hasError(mutate(task=>{task.prompt_en += "\n背景为残破柜门和发霉墙面。";}),/破败或空置/));
 test("maintained-home-with-background-objects-is-accepted",()=>assert.deepEqual(validatePromptBatch(draft,batch),[]));
 test("home-quality-review-is-required",()=>{
@@ -88,7 +93,7 @@ test("missing-review-explanations-rejected",()=>{
 });
 test("production-lock-still-exact",()=>hasError(mutate(task=>{task.prompt_en=task.prompt_en.replace(REQUIRED_PRODUCTION_LOCK_ZH,"");}),/mandatory Chinese production lock/));
 test("integrity-digest-freezes-review-and-whole-prompt-batch",()=>{
-  const manifest={batch_id:draft.batch_id,settings:{model:"seedance2.5",duration:30,ratio:"9:16",resolution:"720p",camera_movement:"auto"},tasks:batch.tasks.map(task=>({...task,images:[]})),prompt_batch:batch,prompt_review:{sha256:calculateSemanticReviewHash(review)}};
+  const manifest={batch_id:draft.batch_id,settings:{model:"cm-sd25-lw",duration:30,ratio:"9:16",resolution:"720p",camera_movement:"auto"},tasks:batch.tasks.map(task=>({...task,images:[]})),prompt_batch:batch,prompt_review:{sha256:calculateSemanticReviewHash(review)}};
   const original=calculateBatchIntegrityDigest(manifest);const changed=structuredClone(manifest);changed.prompt_review.sha256="different";assert.notEqual(calculateBatchIntegrityDigest(changed),original);
   const changedPlan=structuredClone(manifest);changedPlan.prompt_batch.tasks[0].fact_bindings[0].source_quote="changed";assert.notEqual(calculateBatchIntegrityDigest(changedPlan),original);
 });

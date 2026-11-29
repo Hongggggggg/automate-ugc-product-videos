@@ -4,6 +4,8 @@ import path from "node:path";
 import { nowIso, sha256, stableStringify } from "./common.mjs";
 
 const STATUSES = new Set(["drafted", "ready", "awaiting_approval", "queued", "submission_unknown", "running", "downloaded", "failed", "blocked"]);
+// Keep the original defaults solely to reconstruct hashes of legacy manifests.
+// New drafts always supply their actual TokTesk model in manifest.settings.
 const FIXED_SETTINGS = { model: "seedance2.5", duration: 30, ratio: "9:16", resolution: "720p", camera_movement: "auto" };
 const json = (value) => JSON.stringify(value ?? null);
 function decode(row) {
